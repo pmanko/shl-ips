@@ -9,7 +9,7 @@ import { healthChatConfig, healthChatModel } from '$lib/server/healthChatBackend
 // gateway mode honors LLM_MODEL or the user's selected model (see healthChatBackend.ts).
 export const POST: RequestHandler = (event) =>
   createHealthChatHandler({
-    model: (selected, backend) => healthChatModel(event.request, selected, backend)
+    model: (selected, selection) => healthChatModel(event.request, selected, selection)
   })(event);
 
 // Tells the chat whether the gateway model is fixed by configuration (shown as is) or null (in

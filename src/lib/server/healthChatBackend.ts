@@ -3,6 +3,8 @@ import type { LanguageModelV1 } from 'ai';
 import {
   SELECTABLE_MODEL_PREFIX,
   SELECTABLE_MODELS,
+  type EngineModel,
+  type EngineProfile,
   type HealthChatBackend,
   type SelectableModel
 } from '$lib/config/chat';
@@ -11,6 +13,7 @@ import {
   LLM_API_KEY,
   LLM_MODEL,
   WAHS_DEFAULT_MODEL,
+  WAHS_DEFAULT_PROFILE,
   WAHS_ENGINE_URL
 } from '$lib/server/config';
 
@@ -21,6 +24,12 @@ import {
 //
 // 'wahs-engine': forwards the question to wahs-engine using the OpenAI-compatible protocol.
 // The engine reads and condenses the patient's FHIR record itself using the caller's bearer token.
+
+export interface HealthChatModelSelection {
+  backend?: HealthChatBackend;
+  engineModel?: EngineModel;
+  profile?: EngineProfile;
+}
 
 // Read per request rather than exported from $lib/server/config, so tests that mock that module
 // with only the gateway settings keep working
@@ -41,6 +50,7 @@ export function healthChatConfig() {
   return {
     model: LLM_MODEL ?? null,
     engineModel: WAHS_ENGINE_URL ? WAHS_DEFAULT_MODEL : null,
+    engineProfile: WAHS_ENGINE_URL ? WAHS_DEFAULT_PROFILE : null,
     defaultBackend: defaultHealthChatBackend(),
     availableBackends: availableHealthChatBackends()
   };
@@ -66,9 +76,9 @@ function callerToken(request: Request): string | undefined {
 export function healthChatModel(
   request: Request,
   selectedModel?: SelectableModel,
-  requestedBackend?: HealthChatBackend
+  selection?: HealthChatModelSelection
 ): LanguageModelV1 | undefined {
-  const backend = requestedBackend ?? defaultHealthChatBackend();
+  const backend = selection?.backend ?? defaultHealthChatBackend();
   if (backend === 'gateway') {
     // The generic OpenAI-compatible provider rather than @ai-sdk/openai: the latter treats any
     // model id starting with "o" (e.g. "ollama/mistral:7b") as an OpenAI reasoning model and
@@ -87,9 +97,21 @@ export function healthChatModel(
   if (!WAHS_ENGINE_URL) return undefined;
   const token = callerToken(request);
   if (!token) return undefined;
+  const chosenEngineModel = selection?.engineModel ?? WAHS_DEFAULT_MODEL;
+  const chosenProfile = selection?.profile ?? WAHS_DEFAULT_PROFILE;
   return createOpenAICompatible({
     name: 'wahs-engine',
     baseURL: engineV1Base(WAHS_ENGINE_URL),
-    apiKey: token
-  }).chatModel(WAHS_DEFAULT_MODEL);
+    apiKey: token,
+    fetch: (url, init) => {
+      const body =
+        typeof init?.body === 'string' && chosenProfile
+          ? JSON.stringify({
+              ...JSON.parse(init.body),
+              wahs: { profile: chosenProfile }
+            })
+          : init?.body;
+      return fetch(url, { ...init, body });
+    }
+  }).chatModel(chosenEngineModel);
 }

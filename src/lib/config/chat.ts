@@ -16,6 +16,31 @@ export const DEFAULT_HEALTH_CHAT_MODE: HealthChatMode = 'record';
 /** Which OpenAI-compatible backend answers /api/health-chat */
 export type HealthChatBackend = 'gateway' | 'wahs-engine';
 
+/** Models exposed by wahs-engine when Use WAHS Engine is enabled */
+export const ENGINE_MODELS = ['wahs-26b', 'wahs-12b', 'wahs-e4b'] as const;
+export type EngineModel = (typeof ENGINE_MODELS)[number];
+
+/** Condensation and enrichment profiles exposed by wahs-engine */
+export const ENGINE_PROFILES = [
+  { id: 'core-enriched', label: 'core-enriched (Default)' },
+  { id: 'baseline', label: 'baseline (Verbatim only)' },
+  { id: 'full-enriched', label: 'full-enriched (+Guidelines)' },
+  { id: 'temporal', label: 'temporal' },
+  { id: 'terminology', label: 'terminology' },
+  { id: 'temporal-terminology', label: 'temporal-terminology' },
+  { id: 'rag-overflow', label: 'rag-overflow' }
+] as const;
+export const ENGINE_PROFILE_IDS = [
+  'core-enriched',
+  'baseline',
+  'full-enriched',
+  'temporal',
+  'terminology',
+  'temporal-terminology',
+  'rag-overflow'
+] as const;
+export type EngineProfile = (typeof ENGINE_PROFILE_IDS)[number];
+
 /**
  * Models users can choose from when the server has no LLM_MODEL configured. The first is the
  * default. Names are as the gateway's Ollama backend knows them; the server adds

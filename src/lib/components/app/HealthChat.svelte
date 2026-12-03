@@ -12,9 +12,14 @@
   import { Alert, Button, Icon, Input, Label, Spinner } from '@sveltestrap/sveltestrap';
   import {
     DEFAULT_HEALTH_CHAT_MODE,
+    ENGINE_MODELS,
+    ENGINE_PROFILE_IDS,
+    ENGINE_PROFILES,
     HEALTH_CHAT_API,
     MAX_TOOL_STEPS,
     SELECTABLE_MODELS,
+    type EngineModel,
+    type EngineProfile,
     type HealthChatBackend,
     type SelectableModel
   } from '$lib/config/chat';
@@ -34,7 +39,8 @@
   // from SELECTABLE_MODELS instead), or undefined until the server has answered
   let configuredModel: string | null | undefined;
   let selectedModel: SelectableModel = SELECTABLE_MODELS[0];
-  let engineModel: string | null | undefined;
+  let selectedEngineModel: EngineModel = ENGINE_MODELS[0];
+  let selectedEngineProfile: EngineProfile = ENGINE_PROFILE_IDS[0];
   let availableBackends: Record<HealthChatBackend, boolean> = {
     gateway: true,
     'wahs-engine': false
@@ -57,7 +63,12 @@
       if (response.ok) {
         const info = await response.json();
         configuredModel = info.model ?? null;
-        engineModel = info.engineModel ?? null;
+        if ((ENGINE_MODELS as readonly string[]).includes(info.engineModel)) {
+          selectedEngineModel = info.engineModel;
+        }
+        if ((ENGINE_PROFILE_IDS as readonly string[]).includes(info.engineProfile)) {
+          selectedEngineProfile = info.engineProfile;
+        }
         if (info.availableBackends) availableBackends = info.availableBackends;
         if (info.defaultBackend === 'wahs-engine' || info.defaultBackend === 'gateway') {
           useEngine = info.defaultBackend === 'wahs-engine';
@@ -99,7 +110,11 @@
               ...JSON.parse(init.body),
               mode: useEngine ? 'record' : useTools ? 'tools' : 'record',
               ...(!useEngine && configuredModel === null && { model: selectedModel }),
-              ...((canToggleBackend || useEngine) && { backend: activeBackend })
+              ...((canToggleBackend || useEngine) && { backend: activeBackend }),
+              ...(useEngine && {
+                engineModel: selectedEngineModel,
+                profile: selectedEngineProfile
+              })
             })
           : init?.body;
       return authorizedFetch(url, { ...init, body });
@@ -219,7 +234,7 @@
   // request ends if no text came. elapsed is the time from the question to that moment.
   let authors: Record<string, { name: string; time?: Date; elapsed?: number }> = {};
   $: answeringModel = useEngine
-    ? (engineModel ?? 'WAHS Engine')
+    ? `${selectedEngineModel} (${selectedEngineProfile})`
     : (configuredModel ?? (configuredModel === null ? selectedModel : 'Assistant'));
   $: authors = stampAnswers($messages, recordAuthors($messages, authors), !busy);
 
@@ -358,45 +373,75 @@
       </div>
     {/if}
 
-    <div class="d-flex flex-column align-items-end">
-      <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
-      <Input
-        type="switch"
-        id="health-chat-mode"
-        reverse
-        bind:checked={useTools}
-        disabled={busy || useEngine}
-        label="Enable tool calls"
-        aria-describedby="health-chat-mode-help"
-      />
-      <span id="health-chat-mode-help" class="text-muted small">
-        {#if useEngine}
-          Handled server-side by WAHS Engine
-        {:else if useTools}
-          Enabled: The model will search your record as needed
-        {:else}
-          Disabled: Your record will be sent with each question
-        {/if}
-      </span>
-    </div>
-
-    <!-- Model picker, only when using the gateway with no fixed model configured -->
-    {#if !useEngine && configuredModel === null}
+    {#if useEngine}
       <div class="d-flex align-items-center gap-2">
-        <Label for="health-chat-model" class="mb-0">Model</Label>
+        <Label for="health-chat-profile" class="mb-0">Profile</Label>
         <Input
           type="select"
-          id="health-chat-model"
+          id="health-chat-profile"
           bsSize="sm"
           class="w-auto"
-          bind:value={selectedModel}
+          bind:value={selectedEngineProfile}
           disabled={busy}
         >
-          {#each SELECTABLE_MODELS as model}
-            <option value={model}>{model}</option>
+          {#each ENGINE_PROFILES as prof}
+            <option value={prof.id}>{prof.label}</option>
           {/each}
         </Input>
       </div>
+
+      <div class="d-flex align-items-center gap-2">
+        <Label for="health-chat-engine-model" class="mb-0">Model</Label>
+        <Input
+          type="select"
+          id="health-chat-engine-model"
+          bsSize="sm"
+          class="w-auto"
+          bind:value={selectedEngineModel}
+          disabled={busy}
+        >
+          {#each ENGINE_MODELS as m}
+            <option value={m}>{m}</option>
+          {/each}
+        </Input>
+      </div>
+    {:else}
+      <div class="d-flex flex-column align-items-end">
+        <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
+        <Input
+          type="switch"
+          id="health-chat-mode"
+          reverse
+          bind:checked={useTools}
+          disabled={busy}
+          label="Enable tool calls"
+          aria-describedby="health-chat-mode-help"
+        />
+        <span id="health-chat-mode-help" class="text-muted small">
+          {useTools
+            ? 'Enabled: The model will search your record as needed'
+            : 'Disabled: Your record will be sent with each question'}
+        </span>
+      </div>
+
+      <!-- Model picker, only when using the gateway with no fixed model configured -->
+      {#if configuredModel === null}
+        <div class="d-flex align-items-center gap-2">
+          <Label for="health-chat-model" class="mb-0">Model</Label>
+          <Input
+            type="select"
+            id="health-chat-model"
+            bsSize="sm"
+            class="w-auto"
+            bind:value={selectedModel}
+            disabled={busy}
+          >
+            {#each SELECTABLE_MODELS as model}
+              <option value={model}>{model}</option>
+            {/each}
+          </Input>
+        </div>
+      {/if}
     {/if}
   </div>
 

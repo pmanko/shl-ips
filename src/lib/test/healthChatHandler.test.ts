@@ -158,11 +158,20 @@ describe('health chat handler', () => {
     const factory = vi.fn(() => model);
     const handler = createHealthChatHandler({ model: factory });
 
-    const response = await handler(post({ messages: [question], backend: 'wahs-engine' }));
+    const response = await handler(
+      post({
+        messages: [question],
+        backend: 'wahs-engine',
+        engineModel: 'wahs-12b',
+        profile: 'baseline'
+      })
+    );
     await response.text();
 
     expect(response.status).toBe(200);
-    expect(factory.mock.calls).toEqual([[undefined, 'wahs-engine']]);
+    expect(factory.mock.calls).toEqual([
+      [undefined, { backend: 'wahs-engine', engineModel: 'wahs-12b', profile: 'baseline' }]
+    ]);
     expect(calls[0].prompt).toEqual([
       { role: 'user', content: [{ type: 'text', text: question.content }] }
     ]);

@@ -10,6 +10,8 @@ export const LLM_MODEL = process.env.LLM_MODEL || undefined;
 export const WAHS_ENGINE_URL = process.env.WAHS_ENGINE_URL || undefined;
 export const WAHS_DEFAULT_MODEL =
   (process.env.WAHS_DEFAULT_MODEL || 'wahs-26b').trim() || 'wahs-26b';
+export const WAHS_DEFAULT_PROFILE =
+  (process.env.WAHS_DEFAULT_PROFILE || 'core-enriched').trim() || 'core-enriched';
 
 export const API_BASE = process.env.SERVER_API_BASE || process.env.VITE_API_BASE;
 

@@ -146,20 +146,27 @@ describe('HealthChat', () => {
     expect(screen.getByText(/Loading your health data/)).toBeInTheDocument();
   });
 
-  it('toggles between WAHS Engine and direct LLM gateway when both backends are available', async () => {
+  it('toggles between WAHS Engine (with Profile and Model pickers) and direct LLM gateway', async () => {
     const fetch = stubChatFetch(() => streamResponse('Engine answer'), {
       model: null,
       engineModel: 'wahs-26b',
+      engineProfile: 'core-enriched',
       defaultBackend: 'wahs-engine',
       availableBackends: { gateway: true, 'wahs-engine': true }
     });
     renderChat();
 
     const engineSwitch = await screen.findByLabelText('Use WAHS Engine');
-    const toolsSwitch = screen.getByLabelText('Enable tool calls');
     expect(engineSwitch).toBeChecked();
-    expect(toolsSwitch).toBeDisabled();
-    expect(screen.queryByLabelText('Model')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Enable tool calls')).not.toBeInTheDocument();
+
+    const profileSelect = screen.getByLabelText('Profile') as HTMLSelectElement;
+    const engineModelSelect = screen.getByLabelText('Model') as HTMLSelectElement;
+    expect(profileSelect.value).toBe('core-enriched');
+    expect(engineModelSelect.value).toBe('wahs-26b');
+
+    await fireEvent.change(profileSelect, { target: { value: 'baseline' } });
+    await fireEvent.change(engineModelSelect, { target: { value: 'wahs-12b' } });
 
     const input = screen.getByLabelText('Ask about your health data');
     await fireEvent.input(input, { target: { value: 'Engine question' } });
@@ -169,12 +176,15 @@ describe('HealthChat', () => {
     await waitFor(() => expect(engineSwitch).not.toBeDisabled());
     const engineBody = JSON.parse(fetch.mock.calls[0][1]?.body as string);
     expect(engineBody.backend).toBe('wahs-engine');
+    expect(engineBody.engineModel).toBe('wahs-12b');
+    expect(engineBody.profile).toBe('baseline');
     expect(engineBody.record).toBeUndefined();
-    expect(screen.getByText('wahs-26b')).toBeInTheDocument();
+    expect(screen.getByText('wahs-12b (baseline)')).toBeInTheDocument();
 
     await fireEvent.click(engineSwitch);
     expect(engineSwitch).not.toBeChecked();
-    expect(toolsSwitch).not.toBeDisabled();
+    expect(screen.getByLabelText('Enable tool calls')).not.toBeDisabled();
+    expect(screen.queryByLabelText('Profile')).not.toBeInTheDocument();
     const modelSelect = screen.getByLabelText('Model') as HTMLSelectElement;
     await fireEvent.change(modelSelect, { target: { value: 'gemma4:26b' } });
 

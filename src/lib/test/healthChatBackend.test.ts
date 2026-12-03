@@ -6,7 +6,8 @@ const config = vi.hoisted(() => ({
   LLM_API_BASE: 'http://gateway.test/v1' as string | undefined,
   LLM_MODEL: undefined as string | undefined,
   WAHS_ENGINE_URL: 'http://engine.test:8080' as string | undefined,
-  WAHS_DEFAULT_MODEL: 'wahs-26b'
+  WAHS_DEFAULT_MODEL: 'wahs-26b',
+  WAHS_DEFAULT_PROFILE: 'core-enriched'
 }));
 vi.mock('$lib/server/config', () => config);
 
@@ -172,15 +173,22 @@ describe('/api/health-chat backend selection', () => {
     expect(await infoRes.json()).toEqual({
       model: null,
       engineModel: 'wahs-26b',
+      engineProfile: 'core-enriched',
       defaultBackend: 'wahs-engine',
       availableBackends: { gateway: true, 'wahs-engine': true }
     });
 
-    const engineRes = await ask('Bearer patient-jwt', { backend: 'wahs-engine' });
+    const engineRes = await ask('Bearer patient-jwt', {
+      backend: 'wahs-engine',
+      engineModel: 'wahs-12b',
+      profile: 'baseline'
+    });
     await engineRes.text();
     expect(engineRes.status).toBe(200);
     expect(calls[0].url).toBe('http://engine.test:8080/v1/chat/completions');
     expect(calls[0].authorization).toBe('Bearer patient-jwt');
+    expect(calls[0].body.model).toBe('wahs-12b');
+    expect(calls[0].body.wahs).toEqual({ profile: 'baseline' });
 
     const gatewayRes = await ask('Bearer patient-jwt', {
       backend: 'gateway',

@@ -12,10 +12,14 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import {
+  ENGINE_MODELS,
+  ENGINE_PROFILE_IDS,
   MAX_HISTORY_MESSAGES,
   MAX_MESSAGE_CHARS,
   MAX_RECORD_CHARS,
   SELECTABLE_MODELS,
+  type EngineModel,
+  type EngineProfile,
   type HealthChatBackend,
   type SelectableModel
 } from '$lib/config/chat';
@@ -37,13 +41,22 @@ export const RECORD_TOOLS = Object.fromEntries(
   ])
 );
 
+export interface HealthChatEngineSelection {
+  backend?: HealthChatBackend;
+  engineModel?: EngineModel;
+  profile?: EngineProfile;
+}
+
 export interface HealthChatHandlerOptions {
   /**
    * Returns the model to answer with, or undefined when chat isn't configured (e.g. no API key),
    * in which case requests get a 503. Called per request with the model the user chose, if any
-   * (one of SELECTABLE_MODELS), and an optional backend override.
+   * (one of SELECTABLE_MODELS), and optional engine selection overrides.
    */
-  model: (selected?: SelectableModel, backend?: HealthChatBackend) => LanguageModelV1 | undefined;
+  model: (
+    selected?: SelectableModel,
+    selection?: HealthChatEngineSelection
+  ) => LanguageModelV1 | undefined;
   /** Most recent messages forwarded to the model. Defaults to MAX_HISTORY_MESSAGES. */
   maxMessages?: number;
   /** Longest accepted serialized record. Defaults to MAX_RECORD_CHARS. */
@@ -130,9 +143,11 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       )
       .min(1),
     mode: z.enum(['record', 'tools']).default('record'),
-    // Only names from the list are accepted, so users can't route requests to arbitrary models
+    // Only names from the allowlists are accepted, so users can't route requests to arbitrary targets
     model: z.enum(SELECTABLE_MODELS).optional(),
     backend: z.enum(['gateway', 'wahs-engine']).optional(),
+    engineModel: z.enum(ENGINE_MODELS).optional(),
+    profile: z.enum(ENGINE_PROFILE_IDS).optional(),
     // Required in 'record' mode for gateway; optional when wahs-engine reads FHIR server-side
     record: z.string().max(maxRecordChars).optional()
   });
@@ -152,7 +167,7 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     if (!parsed.success) {
       return failure(400, 'Invalid chat request');
     }
-    const { messages, mode, backend, record, model: selected } = parsed.data;
+    const { messages, mode, backend, engineModel, profile, record, model: selected } = parsed.data;
     const usingEngine = backend === 'wahs-engine';
     if (mode === 'record' && !usingEngine && record === undefined) {
       return failure(400, 'Invalid chat request');
@@ -165,7 +180,11 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       return failure(400, 'The last message must be a question from the user');
     }
 
-    const model = backend !== undefined ? options.model(selected, backend) : options.model(selected);
+    const hasEngineSelection =
+      backend !== undefined || engineModel !== undefined || profile !== undefined;
+    const model = hasEngineSelection
+      ? options.model(selected, { backend, engineModel, profile })
+      : options.model(selected);
     if (!model) {
       console.error('health-chat: no model configured (is LLM_API_KEY or WAHS_ENGINE_URL set?)');
       return failure(503, UNAVAILABLE);
