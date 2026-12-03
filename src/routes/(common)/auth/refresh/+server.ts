@@ -1,9 +1,6 @@
 import { error, json } from '@sveltejs/kit';
-import {
-  SERVER_AUTH_CLIENT_ID,
-  SERVER_LOCAL_DEMO_MODE
-} from '$lib/server/config';
-import { exchangeKeycloakTokenAndSetCookie, setAuthCookie } from '$lib/server/keycloakAuth';
+import { SERVER_AUTH_CLIENT_ID } from '$lib/server/config';
+import { exchangeKeycloakTokenAndSetCookie } from '$lib/server/keycloakAuth';
 
 export const POST = async ({ request, cookies, url, fetch }) => {
   let body: { refresh_token?: string } = {};
@@ -11,11 +8,6 @@ export const POST = async ({ request, cookies, url, fetch }) => {
     body = await request.json();
   } catch {
     throw error(400, 'Invalid JSON body');
-  }
-
-  if (SERVER_LOCAL_DEMO_MODE) {
-    setAuthCookie(cookies, 'local-demo-token', url, request);
-    return json({ ok: true, localDemo: true, access_token: 'local-demo-token', expires_in: 3600 });
   }
 
   const refreshToken = String(body?.refresh_token || '').trim();

@@ -2,40 +2,22 @@ export const AUTOCODER_API_KEY = process.env.AUTOCODER_API_KEY;
 
 // OpenAI-compatible LLM gateway used by the health record chat (/api/health-chat)
 export const LLM_API_KEY = process.env.LLM_API_KEY;
-export const LLM_API_BASE = process.env.LLM_API_BASE || 'https://llm.co.dev.cirg.uw.edu/v1';
-export const LLM_MODEL = process.env.LLM_MODEL || 'ollama/mistral:7b';
+export const LLM_API_BASE = process.env.LLM_API_BASE;
+// When unset, users choose a model in the chat from SELECTABLE_MODELS ($lib/config/chat)
+export const LLM_MODEL = process.env.LLM_MODEL || undefined;
+
+// Optional WAHS Engine backend for /api/health-chat
+export const WAHS_ENGINE_URL = process.env.WAHS_ENGINE_URL || undefined;
+export const WAHS_DEFAULT_MODEL =
+  (process.env.WAHS_DEFAULT_MODEL || 'wahs-26b').trim() || 'wahs-26b';
+export const WAHS_DEFAULT_PROFILE =
+  (process.env.WAHS_DEFAULT_PROFILE || 'core-enriched').trim() || 'core-enriched';
 
 export const API_BASE = process.env.SERVER_API_BASE || process.env.VITE_API_BASE;
 
 export const REDIRECT_URI = process.env.REDIRECT_URI;
 
 export const SERVER_API_BASE = process.env.SERVER_API_BASE || process.env.VITE_API_BASE;
-
-export const WAHS_ENGINE_URL =
-  process.env.WAHS_ENGINE_URL ||
-  process.env.VITE_WAHS_ENGINE_URL ||
-  'http://wahs-engine:8080/v1';
-
-export const WAHS_DEFAULT_MODEL =
-  (process.env.WAHS_DEFAULT_MODEL || 'wahs-26b').trim() || 'wahs-26b';
-
-export const WAHS_DEFAULT_PROFILE =
-  (process.env.WAHS_DEFAULT_PROFILE || 'core-enriched').trim() || 'core-enriched';
-
-const rawDefaultTargetBudget = Number(
-  process.env.WAHS_DEFAULT_TARGET_BUDGET_TOKENS || '16384'
-);
-export const WAHS_DEFAULT_TARGET_BUDGET_TOKENS =
-  Number.isFinite(rawDefaultTargetBudget) && rawDefaultTargetBudget > 0
-    ? Math.trunc(rawDefaultTargetBudget)
-    : 16384;
-
-export const SERVER_LOCAL_DEMO_MODE = Boolean(
-  process.env.SERVER_LOCAL_DEMO_MODE === '1' ||
-  process.env.SERVER_LOCAL_DEMO_MODE === 'true' ||
-  (process.env.SERVER_LOCAL_DEMO_MODE !== 'false' &&
-    (process.env.VITE_LOCAL_DEMO === '1' || process.env.VITE_LOCAL_DEMO === 'true'))
-);
 
 export const PUBLIC_AUTH_URL =
   process.env.VITE_AUTH_URL || 'http://localhost:8088/realms/wahs';

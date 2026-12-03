@@ -11,7 +11,18 @@ import {
   type Message
 } from 'ai';
 import { z } from 'zod';
-import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, MAX_RECORD_CHARS } from '$lib/config/chat';
+import {
+  ENGINE_MODELS,
+  ENGINE_PROFILE_IDS,
+  MAX_HISTORY_MESSAGES,
+  MAX_MESSAGE_CHARS,
+  MAX_RECORD_CHARS,
+  SELECTABLE_MODELS,
+  type EngineModel,
+  type EngineProfile,
+  type HealthChatBackend,
+  type SelectableModel
+} from '$lib/config/chat';
 import { RECORD_TOOL_DEFINITIONS } from '$lib/config/chatTools';
 
 /**
@@ -30,12 +41,22 @@ export const RECORD_TOOLS = Object.fromEntries(
   ])
 );
 
+export interface HealthChatEngineSelection {
+  backend?: HealthChatBackend;
+  engineModel?: EngineModel;
+  profile?: EngineProfile;
+}
+
 export interface HealthChatHandlerOptions {
   /**
    * Returns the model to answer with, or undefined when chat isn't configured (e.g. no API key),
-   * in which case requests get a 503. Called per request.
+   * in which case requests get a 503. Called per request with the model the user chose, if any
+   * (one of SELECTABLE_MODELS), and optional engine selection overrides.
    */
-  model: () => LanguageModelV1 | undefined;
+  model: (
+    selected?: SelectableModel,
+    selection?: HealthChatEngineSelection
+  ) => LanguageModelV1 | undefined;
   /** Most recent messages forwarded to the model. Defaults to MAX_HISTORY_MESSAGES. */
   maxMessages?: number;
   /** Longest accepted serialized record. Defaults to MAX_RECORD_CHARS. */
@@ -70,7 +91,7 @@ export function buildSystemPrompt(record: string): string {
     'treatment decisions, suggest the patient talk with their care team.',
     '',
     'The record is a set of FHIR R4 resources, one JSON object per line, grouped by resource type.',
-    '',
+    'If there are multiple patient records and ids, assume that all records belong to the same patient.',
     '<health_record>',
     recordSection,
     '</health_record>'
@@ -99,7 +120,7 @@ export function buildToolsSystemPrompt(): string {
  *
  *   export const POST = createHealthChatHandler({ model: () => provider?.chat(LLM_MODEL) });
  *
- * Expects { messages: [{ role: 'user' | 'assistant', content }], record } and responds with
+ * Expects { messages: [{ role: 'user' | 'assistant', content }], record, model?, backend? } and responds with
  * 400 for an invalid body, 403 when authorize rejects, 503 when no model is configured, and a
  * streamed answer otherwise. Messages and the record are health data and are never logged.
  */
@@ -122,7 +143,12 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       )
       .min(1),
     mode: z.enum(['record', 'tools']).default('record'),
-    // Required in 'record' mode, unused in 'tools' mode
+    // Only names from the allowlists are accepted, so users can't route requests to arbitrary targets
+    model: z.enum(SELECTABLE_MODELS).optional(),
+    backend: z.enum(['gateway', 'wahs-engine']).optional(),
+    engineModel: z.enum(ENGINE_MODELS).optional(),
+    profile: z.enum(ENGINE_PROFILE_IDS).optional(),
+    // Required in 'record' mode for gateway; optional when wahs-engine reads FHIR server-side
     record: z.string().max(maxRecordChars).optional()
   });
 
@@ -141,8 +167,9 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     if (!parsed.success) {
       return failure(400, 'Invalid chat request');
     }
-    const { messages, mode, record } = parsed.data;
-    if (mode === 'record' && record === undefined) {
+    const { messages, mode, backend, engineModel, profile, record, model: selected } = parsed.data;
+    const usingEngine = backend === 'wahs-engine';
+    if (mode === 'record' && !usingEngine && record === undefined) {
       return failure(400, 'Invalid chat request');
     }
     // In 'tools' mode the follow-up request after a tool call ends with the assistant message
@@ -153,9 +180,13 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       return failure(400, 'The last message must be a question from the user');
     }
 
-    const model = options.model();
+    const hasEngineSelection =
+      backend !== undefined || engineModel !== undefined || profile !== undefined;
+    const model = hasEngineSelection
+      ? options.model(selected, { backend, engineModel, profile })
+      : options.model(selected);
     if (!model) {
-      console.error('health-chat: no model configured (is LLM_API_KEY set?)');
+      console.error('health-chat: no model configured (is LLM_API_KEY or WAHS_ENGINE_URL set?)');
       return failure(503, UNAVAILABLE);
     }
 
@@ -164,7 +195,7 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     // result.
     const recent = messages.slice(-maxMessages);
     let history: CoreMessage[];
-    if (mode === 'tools') {
+    if (mode === 'tools' && !usingEngine) {
       try {
         history = convertToCoreMessages(recent as Omit<Message, 'id'>[], { tools: RECORD_TOOLS });
       } catch {
@@ -176,9 +207,11 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
 
     const result = streamText({
       model,
-      ...(mode === 'tools'
-        ? { system: buildToolsSystemPrompt(), tools: RECORD_TOOLS }
-        : { system: buildSystemPrompt(record ?? '') }),
+      ...(usingEngine
+        ? {}
+        : mode === 'tools'
+          ? { system: buildToolsSystemPrompt(), tools: RECORD_TOOLS }
+          : { system: buildSystemPrompt(record ?? '') }),
       messages: history,
       abortSignal: event.request.signal,
       onError: ({ error }) => {

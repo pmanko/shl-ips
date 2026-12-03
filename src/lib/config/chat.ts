@@ -13,6 +13,60 @@ export type HealthChatMode = 'record' | 'tools';
 /** Mode the chat starts in; users can switch it in the chat */
 export const DEFAULT_HEALTH_CHAT_MODE: HealthChatMode = 'record';
 
+/** Which OpenAI-compatible backend answers /api/health-chat */
+export type HealthChatBackend = 'gateway' | 'wahs-engine';
+
+/** Models exposed by wahs-engine when Use WAHS Engine is enabled */
+export const ENGINE_MODELS = ['wahs-26b', 'wahs-12b', 'wahs-e4b'] as const;
+export type EngineModel = (typeof ENGINE_MODELS)[number];
+
+/** Condensation and enrichment profiles exposed by wahs-engine */
+export const ENGINE_PROFILES = [
+  { id: 'core-enriched', label: 'core-enriched (Default)' },
+  { id: 'baseline', label: 'baseline (Verbatim only)' },
+  { id: 'full-enriched', label: 'full-enriched (+Guidelines)' },
+  { id: 'temporal', label: 'temporal' },
+  { id: 'terminology', label: 'terminology' },
+  { id: 'temporal-terminology', label: 'temporal-terminology' },
+  { id: 'rag-overflow', label: 'rag-overflow' }
+] as const;
+export const ENGINE_PROFILE_IDS = [
+  'core-enriched',
+  'baseline',
+  'full-enriched',
+  'temporal',
+  'terminology',
+  'temporal-terminology',
+  'rag-overflow'
+] as const;
+export type EngineProfile = (typeof ENGINE_PROFILE_IDS)[number];
+
+/**
+ * Models users can choose from when the server has no LLM_MODEL configured. The first is the
+ * default. Names are as the gateway's Ollama backend knows them; the server adds
+ * SELECTABLE_MODEL_PREFIX to route them through the gateway (LiteLLM's "ollama/*" entry).
+ */
+export const SELECTABLE_MODELS = [
+  'gemma4:12b',
+  'gemma4:26b',
+  'gemma4:e2b',
+  'gemma4:e4b',
+  'granite3.3:8b',
+  'hermes3:8b',
+  'llama3.1:8b',
+  'llama3.2:3b',
+  'medgemma1.5:latest',
+  'mistral-nemo:12b',
+  'mistral:7b',
+  'qwen2.5:14b',
+  'qwen3:14b',
+  'qwen3:4b',
+  'qwen3:8b',
+  'smollm2:latest'
+] as const;
+export type SelectableModel = (typeof SELECTABLE_MODELS)[number];
+export const SELECTABLE_MODEL_PREFIX = 'ollama/';
+
 /** Most model calls per question in 'tools' mode (each tool round trip is one more) */
 export const MAX_TOOL_STEPS = 6;
 
