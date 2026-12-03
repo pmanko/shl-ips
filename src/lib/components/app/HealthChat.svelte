@@ -9,7 +9,12 @@
   import { afterUpdate, getContext } from 'svelte';
   import { useChat } from '@ai-sdk/svelte';
   import { Alert, Button, Icon, Input, Spinner } from '@sveltestrap/sveltestrap';
-  import { DEFAULT_HEALTH_CHAT_MODE, HEALTH_CHAT_API, MAX_TOOL_STEPS } from '$lib/config/chat';
+  import {
+    DEFAULT_HEALTH_CHAT_MODE,
+    HEALTH_CHAT_API,
+    MAX_TOOL_STEPS,
+    type HealthChatBackend
+  } from '$lib/config/chat';
   import type FHIRDataService from '$lib/utils/FHIRDataService';
   import type { IAuthService } from '$lib/utils/types';
   import { buildRecordContext, type RecordContext } from '$lib/utils/recordContext';
@@ -17,11 +22,20 @@
   import { listRecordTypes, searchRecords } from '$lib/utils/recordTools';
   import ChatMarkdown from '$lib/components/app/ChatMarkdown.svelte';
 
+  export let defaultBackend: HealthChatBackend = 'gateway';
+  export let availableBackends: Record<HealthChatBackend, boolean> = {
+    gateway: true,
+    'wahs-engine': false
+  };
+
   const authService: IAuthService = getContext('authService');
   const fhirDataService: FHIRDataService = getContext('fhirDataService');
   const syncing = fhirDataService.syncing;
-  // Toggled by the switch above the conversation; applies from the next question on
+  // Toggled by the switches above the conversation; apply from the next question on
   let useTools = DEFAULT_HEALTH_CHAT_MODE === 'tools';
+  let useEngine = defaultBackend === 'wahs-engine';
+  $: canToggleBackend = Boolean(availableBackends.gateway && availableBackends['wahs-engine']);
+  $: activeBackend = (useEngine ? 'wahs-engine' : 'gateway') as HealthChatBackend;
 
   const { messages, input, handleSubmit, status, error, stop } = useChat({
     api: HEALTH_CHAT_API,
@@ -54,7 +68,11 @@
       if (token) headers.set('Authorization', `Bearer ${token}`);
       const body =
         typeof init?.body === 'string'
-          ? JSON.stringify({ ...JSON.parse(init.body), mode: useTools ? 'tools' : 'record' })
+          ? JSON.stringify({
+              ...JSON.parse(init.body),
+              mode: useEngine ? 'record' : useTools ? 'tools' : 'record',
+              ...(canToggleBackend || useEngine ? { backend: activeBackend } : {})
+            })
           : init?.body;
       return fetch(url, { ...init, headers, body });
     }
@@ -92,6 +110,12 @@
   function submit(event?: Event) {
     event?.preventDefault();
     if (!canSubmit) return;
+    if (useEngine) {
+      // WAHS Engine fetches and condenses the signed-in patient's FHIR datasets server-side
+      lastContext = undefined;
+      handleSubmit();
+      return;
+    }
     if (useTools) {
       lastContext = undefined;
       handleSubmit();
@@ -122,22 +146,46 @@
   </p>
 
   <!-- Locked while answering so a question and its tool follow-ups share one mode -->
-  <div class="d-flex flex-column align-items-end">
-    <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
-    <Input
-      type="switch"
-      id="health-chat-mode"
-      reverse
-      bind:checked={useTools}
-      disabled={busy}
-      label="Enable tool calls"
-      aria-describedby="health-chat-mode-help"
-    />
-    <span id="health-chat-mode-help" class="text-muted small">
-      {useTools
-        ? 'Enabled: The model will search your record as needed'
-        : 'Disabled: Your record will be sent with each question'}
-    </span>
+  <div class="d-flex flex-wrap justify-content-end gap-4">
+    {#if canToggleBackend}
+      <div class="d-flex flex-column align-items-end">
+        <Input
+          type="switch"
+          id="health-chat-backend"
+          reverse
+          bind:checked={useEngine}
+          disabled={busy}
+          label="Use WAHS Engine"
+          aria-describedby="health-chat-backend-help"
+        />
+        <span id="health-chat-backend-help" class="text-muted small">
+          {useEngine
+            ? 'On: Routed through WAHS Engine (server-side FHIR condensation)'
+            : 'Off: Direct to GPU server (gateway)'}
+        </span>
+      </div>
+    {/if}
+    <div class="d-flex flex-column align-items-end">
+      <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
+      <Input
+        type="switch"
+        id="health-chat-mode"
+        reverse
+        bind:checked={useTools}
+        disabled={busy || useEngine}
+        label="Enable tool calls"
+        aria-describedby="health-chat-mode-help"
+      />
+      <span id="health-chat-mode-help" class="text-muted small">
+        {#if useEngine}
+          Handled server-side by WAHS Engine
+        {:else if useTools}
+          Enabled: The model will search your record as needed
+        {:else}
+          Disabled: Your record will be sent with each question
+        {/if}
+      </span>
+    </div>
   </div>
 
   <!-- Conversation -->

@@ -1,5 +1,6 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import type { LanguageModelV1 } from 'ai';
+import type { HealthChatBackend } from '$lib/config/chat';
 import {
   LLM_API_BASE,
   LLM_API_KEY,
@@ -9,7 +10,7 @@ import {
 } from '$lib/server/config';
 
 // Picks the model that answers the health record chat (/api/health-chat), by the
-// HEALTH_CHAT_BACKEND environment variable.
+// HEALTH_CHAT_BACKEND environment variable or an explicit per-request backend choice.
 //
 // 'gateway' (default): calls the LLM gateway directly with LLM_API_KEY.
 //
@@ -21,8 +22,15 @@ import {
 
 // Read per request rather than exported from $lib/server/config, so tests that mock that module
 // with only the gateway settings keep working
-function backend(): 'gateway' | 'wahs-engine' {
+export function defaultHealthChatBackend(): HealthChatBackend {
   return process.env.HEALTH_CHAT_BACKEND === 'wahs-engine' ? 'wahs-engine' : 'gateway';
+}
+
+export function availableHealthChatBackends(): Record<HealthChatBackend, boolean> {
+  return {
+    gateway: Boolean(LLM_API_KEY),
+    'wahs-engine': Boolean(WAHS_ENGINE_URL)
+  };
 }
 
 // Placeholder token used in local demo mode; the engine cannot read a record with it
@@ -45,8 +53,12 @@ function callerToken(request: Request): string | undefined {
  * Returns the model for this request, or undefined when chat can't be served (no gateway key,
  * or no patient token to give the engine), in which case the handler responds 503.
  */
-export function healthChatModel(request: Request): LanguageModelV1 | undefined {
-  if (backend() === 'gateway') {
+export function healthChatModel(
+  request: Request,
+  requestedBackend?: HealthChatBackend
+): LanguageModelV1 | undefined {
+  const selected = requestedBackend ?? defaultHealthChatBackend();
+  if (selected === 'gateway') {
     // The generic OpenAI-compatible provider rather than @ai-sdk/openai: the latter treats any
     // model id starting with "o" (e.g. "ollama/mistral:7b") as an OpenAI reasoning model and
     // rewrites the request for it (system prompt sent as a "developer" message, sampling

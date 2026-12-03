@@ -11,7 +11,12 @@ import {
   type Message
 } from 'ai';
 import { z } from 'zod';
-import { MAX_HISTORY_MESSAGES, MAX_MESSAGE_CHARS, MAX_RECORD_CHARS } from '$lib/config/chat';
+import {
+  MAX_HISTORY_MESSAGES,
+  MAX_MESSAGE_CHARS,
+  MAX_RECORD_CHARS,
+  type HealthChatBackend
+} from '$lib/config/chat';
 import { RECORD_TOOL_DEFINITIONS } from '$lib/config/chatTools';
 
 /**
@@ -35,7 +40,7 @@ export interface HealthChatHandlerOptions {
    * Returns the model to answer with, or undefined when chat isn't configured (e.g. no API key),
    * in which case requests get a 503. Called per request.
    */
-  model: () => LanguageModelV1 | undefined;
+  model: (backend?: HealthChatBackend) => LanguageModelV1 | undefined;
   /** Most recent messages forwarded to the model. Defaults to MAX_HISTORY_MESSAGES. */
   maxMessages?: number;
   /** Longest accepted serialized record. Defaults to MAX_RECORD_CHARS. */
@@ -122,7 +127,8 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       )
       .min(1),
     mode: z.enum(['record', 'tools']).default('record'),
-    // Required in 'record' mode, unused in 'tools' mode
+    backend: z.enum(['gateway', 'wahs-engine']).optional(),
+    // Required in 'record' mode for gateway; optional when wahs-engine reads FHIR server-side
     record: z.string().max(maxRecordChars).optional()
   });
 
@@ -141,8 +147,9 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     if (!parsed.success) {
       return failure(400, 'Invalid chat request');
     }
-    const { messages, mode, record } = parsed.data;
-    if (mode === 'record' && record === undefined) {
+    const { messages, mode, backend, record } = parsed.data;
+    const usingEngine = backend === 'wahs-engine';
+    if (mode === 'record' && !usingEngine && record === undefined) {
       return failure(400, 'Invalid chat request');
     }
     // In 'tools' mode the follow-up request after a tool call ends with the assistant message
@@ -153,7 +160,7 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
       return failure(400, 'The last message must be a question from the user');
     }
 
-    const model = options.model();
+    const model = options.model(backend);
     if (!model) {
       console.error('health-chat: no model configured (is LLM_API_KEY set?)');
       return failure(503, UNAVAILABLE);
@@ -164,7 +171,7 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     // result.
     const recent = messages.slice(-maxMessages);
     let history: CoreMessage[];
-    if (mode === 'tools') {
+    if (mode === 'tools' && !usingEngine) {
       try {
         history = convertToCoreMessages(recent as Omit<Message, 'id'>[], { tools: RECORD_TOOLS });
       } catch {
@@ -176,9 +183,11 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
 
     const result = streamText({
       model,
-      ...(mode === 'tools'
-        ? { system: buildToolsSystemPrompt(), tools: RECORD_TOOLS }
-        : { system: buildSystemPrompt(record ?? '') }),
+      ...(usingEngine
+        ? {}
+        : mode === 'tools'
+          ? { system: buildToolsSystemPrompt(), tools: RECORD_TOOLS }
+          : { system: buildSystemPrompt(record ?? '') }),
       messages: history,
       abortSignal: event.request.signal,
       onError: ({ error }) => {

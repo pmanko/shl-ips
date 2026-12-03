@@ -13,6 +13,9 @@ export type HealthChatMode = 'record' | 'tools';
 /** Mode the chat starts in; users can switch it in the chat */
 export const DEFAULT_HEALTH_CHAT_MODE: HealthChatMode = 'record';
 
+/** Which OpenAI-compatible backend answers /api/health-chat */
+export type HealthChatBackend = 'gateway' | 'wahs-engine';
+
 /** Most model calls per question in 'tools' mode (each tool round trip is one more) */
 export const MAX_TOOL_STEPS = 6;
 

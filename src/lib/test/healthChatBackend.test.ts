@@ -169,4 +169,41 @@ describe('/api/health-chat backend selection', () => {
     expect(response.status).toBe(503);
     expect(calls).toHaveLength(0);
   });
+
+  it('lets a request select gateway or wahs-engine explicitly without requiring record for engine', async () => {
+    vi.stubEnv('HEALTH_CHAT_BACKEND', 'wahs-engine');
+    config.LLM_API_KEY = 'gateway-key';
+    const calls = stubBackend();
+
+    const engineReq = new Request('http://localhost/api/health-chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer patient-jwt' },
+      body: JSON.stringify({
+        mode: 'record',
+        backend: 'wahs-engine',
+        messages: [{ role: 'user', content: 'What medications am I taking?' }]
+      })
+    });
+    const engineRes = await POST({ request: engineReq, url: new URL(engineReq.url) } as any);
+    await engineRes.text();
+    expect(engineRes.status).toBe(200);
+    expect(calls[0].url).toBe('http://engine.test:8080/v1/chat/completions');
+    expect(calls[0].authorization).toBe('Bearer patient-jwt');
+
+    const gatewayReq = new Request('http://localhost/api/health-chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer patient-jwt' },
+      body: JSON.stringify({
+        mode: 'record',
+        backend: 'gateway',
+        record: '## Condition\n{"resourceType":"Condition"}',
+        messages: [{ role: 'user', content: 'What medications am I taking?' }]
+      })
+    });
+    const gatewayRes = await POST({ request: gatewayReq, url: new URL(gatewayReq.url) } as any);
+    await gatewayRes.text();
+    expect(gatewayRes.status).toBe(200);
+    expect(calls[1].url).toBe('http://gateway.test/v1/chat/completions');
+    expect(calls[1].authorization).toBe('Bearer gateway-key');
+  });
 });

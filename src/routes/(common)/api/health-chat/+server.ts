@@ -8,4 +8,4 @@ import { healthChatModel } from '$lib/server/healthChatBackend';
 // The model is chosen per request because the wahs-engine backend needs the caller's own token
 // (see healthChatBackend.ts). chatModel() targets the backend's /chat/completions endpoint.
 export const POST: RequestHandler = (event) =>
-  createHealthChatHandler({ model: () => healthChatModel(event.request) })(event);
+  createHealthChatHandler({ model: (backend) => healthChatModel(event.request, backend) })(event);

@@ -119,6 +119,51 @@ describe('HealthChat', () => {
     expect(await screen.findByText('Chat is not available right now')).toBeInTheDocument();
   });
 
+  it('toggles between WAHS Engine and direct gateway when both backends are configured', async () => {
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => streamResponse('Answer'));
+    vi.stubGlobal('fetch', fetch);
+
+    render(HealthChat, {
+      props: {
+        defaultBackend: 'wahs-engine',
+        availableBackends: { gateway: true, 'wahs-engine': true }
+      },
+      context: new Map<string, unknown>([
+        ['authService', fakeAuth()],
+        ['fhirDataService', buildService()]
+      ])
+    });
+
+    const engineSwitch = screen.getByLabelText('Use WAHS Engine') as HTMLInputElement;
+    expect(engineSwitch.checked).toBe(true);
+    expect(screen.getByLabelText('Enable tool calls')).toBeDisabled();
+
+    await fireEvent.input(screen.getByLabelText('Ask about your health data'), {
+      target: { value: 'Engine turn' }
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+    expect(await screen.findByText('Answer')).toBeInTheDocument();
+    await waitFor(() => expect(engineSwitch).not.toBeDisabled());
+
+    const engineBody = JSON.parse(fetch.mock.calls[0][1]?.body as string);
+    expect(engineBody.backend).toBe('wahs-engine');
+    expect(engineBody.record).toBeUndefined();
+
+    await fireEvent.click(engineSwitch);
+    await waitFor(() => expect(engineSwitch.checked).toBe(false));
+    await waitFor(() => expect(screen.getByLabelText('Enable tool calls')).not.toBeDisabled());
+
+    await fireEvent.input(screen.getByLabelText('Ask about your health data'), {
+      target: { value: 'Gateway turn' }
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+
+    const gatewayBody = JSON.parse(fetch.mock.calls[1][1]?.body as string);
+    expect(gatewayBody.backend).toBe('gateway');
+    expect(gatewayBody.record).toContain('"id":"cond-1"');
+  });
+
   it('disables input while health data is still loading', () => {
     const fhirDataService = buildService();
     fhirDataService.loading.set(true);
