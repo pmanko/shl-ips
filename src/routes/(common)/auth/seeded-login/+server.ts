@@ -2,10 +2,9 @@ import { error, json } from '@sveltejs/kit';
 import {
   SEEDED_DEMO_PASSWORD,
   SEEDED_PROFILES_ENABLED,
-  SERVER_AUTH_CLIENT_ID,
-  SERVER_LOCAL_DEMO_MODE
+  SERVER_AUTH_CLIENT_ID
 } from '$lib/server/config';
-import { exchangeKeycloakTokenAndSetCookie, setAuthCookie } from '$lib/server/keycloakAuth';
+import { exchangeKeycloakTokenAndSetCookie } from '$lib/server/keycloakAuth';
 import { SEEDED_DEMO_ACCOUNTS, findSeededProfile } from '$lib/utils/seededProfiles';
 
 export const GET = async () => {
@@ -30,11 +29,6 @@ export const POST = async ({ request, cookies, url, fetch }) => {
   const acct = findSeededProfile(String(body?.slug || ''));
   if (!acct) {
     throw error(400, 'Unknown seeded patient profile');
-  }
-
-  if (SERVER_LOCAL_DEMO_MODE) {
-    setAuthCookie(cookies, 'local-demo-token', url, request);
-    return json({ ok: true, localDemo: true, account: acct });
   }
 
   const form = new URLSearchParams();

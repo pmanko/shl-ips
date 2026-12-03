@@ -30,6 +30,8 @@ interface ImportMetaEnv {
     // Bearer tokens/api keys
     readonly AUTOCODER_API_KEY: string
     readonly HEALTH_CHAT_BACKEND: string
+    readonly WAHS_ENGINE_URL: string
+    readonly WAHS_DEFAULT_MODEL: string
     readonly LLM_API_KEY: string
     readonly LLM_API_BASE: string
     readonly LLM_MODEL: string

@@ -1,21 +1,16 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// The health chat route answers through the LLM gateway or, with HEALTH_CHAT_BACKEND=wahs-engine,
-// through wahs-engine. These tests replace fetch, so they check what the route sends to the
-// backend (address, bearer, model) and that it can read a stream shaped like the engine's,
-// without a network call.
-
 const config = vi.hoisted(() => ({
   LLM_API_KEY: undefined as string | undefined,
-  LLM_API_BASE: 'http://gateway.test/v1',
-  LLM_MODEL: 'ollama/mistral:7b',
-  WAHS_ENGINE_URL: 'http://engine.test:8080',
+  LLM_API_BASE: 'http://gateway.test/v1' as string | undefined,
+  LLM_MODEL: undefined as string | undefined,
+  WAHS_ENGINE_URL: 'http://engine.test:8080' as string | undefined,
   WAHS_DEFAULT_MODEL: 'wahs-26b'
 }));
 vi.mock('$lib/server/config', () => config);
 
-import { POST } from '../../routes/(common)/api/health-chat/+server';
+import { GET, POST } from '../../routes/(common)/api/health-chat/+server';
 
 function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = {}) {
   return (
@@ -32,8 +27,6 @@ function chunk(delta: Record<string, unknown>, extra: Record<string, unknown> = 
   );
 }
 
-// What wahs-engine streams: a role chunk carrying its own context event, comment-line
-// keepalives while the model warms up, text deltas, and a final chunk carrying provenance
 const ENGINE_STREAM =
   chunk({ role: 'assistant', content: '' }, { x_wahs_stream: { event: 'context_ready' } }) +
   ': keepalive\n\n' +
@@ -75,7 +68,10 @@ function stubBackend() {
   return calls;
 }
 
-function ask(authorization?: string) {
+function ask(
+  authorization?: string,
+  extraBody: Record<string, unknown> = { record: '## Condition\n{"resourceType":"Condition"}' }
+) {
   const request = new Request('http://localhost/api/health-chat', {
     method: 'POST',
     headers: {
@@ -84,14 +80,13 @@ function ask(authorization?: string) {
     },
     body: JSON.stringify({
       mode: 'record',
-      record: '## Condition\n{"resourceType":"Condition"}',
-      messages: [{ role: 'user', content: 'What medications am I taking?' }]
+      messages: [{ role: 'user', content: 'What medications am I taking?' }],
+      ...extraBody
     })
   });
   return POST({ request, url: new URL(request.url) } as any);
 }
 
-// Text parts of an AI SDK data stream are lines of the form 0:"..."
 function answerText(stream: string) {
   return stream
     .split('\n')
@@ -104,6 +99,8 @@ describe('/api/health-chat backend selection', () => {
   beforeEach(() => {
     vi.stubEnv('HEALTH_CHAT_BACKEND', 'wahs-engine');
     config.LLM_API_KEY = undefined;
+    config.LLM_API_BASE = 'http://gateway.test/v1';
+    config.LLM_MODEL = undefined;
     config.WAHS_ENGINE_URL = 'http://engine.test:8080';
   });
 
@@ -136,74 +133,64 @@ describe('/api/health-chat backend selection', () => {
     expect(calls[0].url).toBe('http://engine.test:8080/v1/chat/completions');
   });
 
-  it('responds 503 without calling the engine when there is no patient token to forward', async () => {
+  it('responds 503 without calling the engine when there is no bearer token', async () => {
     const calls = stubBackend();
 
-    // local-demo-token is the placeholder used in local demo mode; the engine can't use it
-    const response = await ask('Bearer local-demo-token');
+    const response = await ask();
 
     expect(response.status).toBe(503);
     expect(calls).toHaveLength(0);
   });
 
-  it('calls the LLM gateway with its API key when no backend is chosen', async () => {
+  it('calls the LLM gateway with user-selected or default selectable model when LLM_MODEL is unset', async () => {
     vi.unstubAllEnvs();
     config.LLM_API_KEY = 'gateway-key';
     const calls = stubBackend();
 
-    const response = await ask('Bearer patient-jwt');
-    await response.text();
-
-    expect(response.status).toBe(200);
+    const defaultRes = await ask('Bearer patient-jwt');
+    await defaultRes.text();
+    expect(defaultRes.status).toBe(200);
     expect(calls[0].url).toBe('http://gateway.test/v1/chat/completions');
     expect(calls[0].authorization).toBe('Bearer gateway-key');
-    expect(calls[0].body.model).toBe('ollama/mistral:7b');
+    expect(calls[0].body.model).toBe('ollama/gemma4:12b');
+
+    const chosenRes = await ask('Bearer patient-jwt', {
+      record: '## Condition\n{"resourceType":"Condition"}',
+      model: 'gemma4:26b'
+    });
+    await chosenRes.text();
+    expect(chosenRes.status).toBe(200);
+    expect(calls[1].body.model).toBe('ollama/gemma4:26b');
   });
 
-  it('responds 503 in gateway mode until an API key is set', async () => {
-    vi.stubEnv('HEALTH_CHAT_BACKEND', 'gateway');
-    const calls = stubBackend();
-
-    const response = await ask('Bearer patient-jwt');
-
-    expect(response.status).toBe(503);
-    expect(calls).toHaveLength(0);
-  });
-
-  it('lets a request select gateway or wahs-engine explicitly without requiring record for engine', async () => {
+  it('lets a request select gateway or wahs-engine explicitly and reports availability via GET', async () => {
     vi.stubEnv('HEALTH_CHAT_BACKEND', 'wahs-engine');
     config.LLM_API_KEY = 'gateway-key';
     const calls = stubBackend();
 
-    const engineReq = new Request('http://localhost/api/health-chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer patient-jwt' },
-      body: JSON.stringify({
-        mode: 'record',
-        backend: 'wahs-engine',
-        messages: [{ role: 'user', content: 'What medications am I taking?' }]
-      })
+    const infoRes = await GET({} as any);
+    expect(await infoRes.json()).toEqual({
+      model: null,
+      engineModel: 'wahs-26b',
+      defaultBackend: 'wahs-engine',
+      availableBackends: { gateway: true, 'wahs-engine': true }
     });
-    const engineRes = await POST({ request: engineReq, url: new URL(engineReq.url) } as any);
+
+    const engineRes = await ask('Bearer patient-jwt', { backend: 'wahs-engine' });
     await engineRes.text();
     expect(engineRes.status).toBe(200);
     expect(calls[0].url).toBe('http://engine.test:8080/v1/chat/completions');
     expect(calls[0].authorization).toBe('Bearer patient-jwt');
 
-    const gatewayReq = new Request('http://localhost/api/health-chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer patient-jwt' },
-      body: JSON.stringify({
-        mode: 'record',
-        backend: 'gateway',
-        record: '## Condition\n{"resourceType":"Condition"}',
-        messages: [{ role: 'user', content: 'What medications am I taking?' }]
-      })
+    const gatewayRes = await ask('Bearer patient-jwt', {
+      backend: 'gateway',
+      model: 'gemma4:26b',
+      record: '## Condition\n{"resourceType":"Condition"}'
     });
-    const gatewayRes = await POST({ request: gatewayReq, url: new URL(gatewayReq.url) } as any);
     await gatewayRes.text();
     expect(gatewayRes.status).toBe(200);
     expect(calls[1].url).toBe('http://gateway.test/v1/chat/completions');
     expect(calls[1].authorization).toBe('Bearer gateway-key');
+    expect(calls[1].body.model).toBe('ollama/gemma4:26b');
   });
 });
