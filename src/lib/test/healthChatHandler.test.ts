@@ -142,6 +142,50 @@ describe('health chat handler', () => {
     expect(logged).not.toContain(question.content);
   });
 
+  it('passes the chosen model to the model factory', async () => {
+    const { model } = mockModel();
+    const factory = vi.fn(() => model);
+    const handler = createHealthChatHandler({ model: factory });
+
+    await handler(post({ messages: [question], record: '', model: 'qwen3:8b' }));
+    await handler(post({ messages: [question], record: '' }));
+
+    expect(factory.mock.calls).toEqual([['qwen3:8b'], [undefined]]);
+  });
+
+  it('accepts wahs-engine requests without a client record and omits client system prompt', async () => {
+    const { model, calls } = mockModel('Grounded answer [1].');
+    const factory = vi.fn(() => model);
+    const handler = createHealthChatHandler({ model: factory });
+
+    const response = await handler(
+      post({
+        messages: [question],
+        backend: 'wahs-engine',
+        engineModel: 'wahs-12b',
+        profile: 'baseline'
+      })
+    );
+    await response.text();
+
+    expect(response.status).toBe(200);
+    expect(factory.mock.calls).toEqual([
+      [undefined, { backend: 'wahs-engine', engineModel: 'wahs-12b', profile: 'baseline' }]
+    ]);
+    expect(calls[0].prompt).toEqual([
+      { role: 'user', content: [{ type: 'text', text: question.content }] }
+    ]);
+  });
+
+  it('rejects a model that is not in the selectable list', async () => {
+    const { model } = mockModel();
+    const handler = createHealthChatHandler({ model: () => model });
+
+    const response = await handler(post({ messages: [question], record: '', model: 'gpt-4o' }));
+
+    expect(response.status).toBe(400);
+  });
+
   it('responds 403 when authorize rejects', async () => {
     const { model } = mockModel();
     const handler = createHealthChatHandler({ model: () => model, authorize: () => false });

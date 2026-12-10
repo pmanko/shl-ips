@@ -5,7 +5,6 @@ import {
   AUTH_SILENT_REDIRECT_URI,
   AUTH_POST_LOGOUT_URI
 } from '$lib/config/config';
-import { isLocalDemoMode } from '$lib/utils/localDemoPersonas';
 import { derived, writable, type Writable, type Readable } from 'svelte/store';
 import { type User, UserManager } from 'oidc-client-ts';
 import { decodeJwt } from 'jose';
@@ -15,7 +14,6 @@ import type { IAuthService } from '$lib/utils/types';
 // Set when a failed sign-in callback has already restarted login once, so a
 // callback that keeps failing surfaces an error instead of redirecting forever.
 const CALLBACK_RETRY_KEY = 'auth:callbackRetry';
-const DEMO_PERSONA_STORAGE_KEY = 'wahs:demoPersona';
 const AUTH_METHOD_STORAGE_KEY = 'wahs:authMethod';
 const SEEDED_PROFILE_SLUG_KEY = 'wahs:seededProfileSlug';
 const PROACTIVE_REFRESH_BUFFER_SEC = 90;
@@ -67,36 +65,6 @@ function decodeJwtPayload(jwt?: string): Record<string, any> {
   }
 }
 
-function buildLocalDemoUser(persona: string = 'alex'): User {
-  const isLeo = persona === 'leo';
-  return {
-    id_token: 'local-demo-id-token',
-    session_state: 'local-demo-session',
-    access_token: 'local-demo-token',
-    token_type: 'Bearer',
-    scope: 'openid profile online_access',
-    profile: {
-      sub: `demo-user-${persona}`,
-      iss: 'http://localhost:4000',
-      aud: 'shl_creator',
-      exp: Math.floor(Date.now() / 1000) + 86400 * 30,
-      iat: Math.floor(Date.now() / 1000),
-      given_name: isLeo ? 'Leo' : 'Alex',
-      family_name: 'Johnson',
-      name: isLeo ? 'Leo Johnson (Child Proxy)' : 'Alex Johnson',
-      email: isLeo ? 'leo.proxy@example.org' : 'alex.johnson@example.org',
-      gender: 'male',
-      birthday: isLeo ? '2019-08-22' : '1962-03-14'
-    },
-    expires_at: Math.floor(Date.now() / 1000) + 86400 * 30,
-    state: undefined,
-    toStorageString: () => JSON.stringify({ persona }),
-    expires_in: 86400 * 30,
-    expired: false,
-    scopes: ['openid', 'profile', 'online_access']
-  } as unknown as User;
-}
-
 export class AuthService implements IAuthService {
   private userManager: UserManager;
   protected redirect_url: string = "";
@@ -116,13 +84,6 @@ export class AuthService implements IAuthService {
   public readonly error: Readable<any> = derived(this._error, ($error) => $error);
 
   constructor() {
-    const demoMode = isLocalDemoMode();
-    if (demoMode) {
-      const savedPersona = safeStorageGet('localStorage', DEMO_PERSONA_STORAGE_KEY) || 'alex';
-      const demoUser = buildLocalDemoUser(savedPersona);
-      this._user.set(demoUser);
-      this._authenticated.set(true);
-    }
     const settings = {
       authority: AUTH_URL,
       client_id: AUTH_CLIENT_ID,
@@ -131,7 +92,7 @@ export class AuthService implements IAuthService {
       post_logout_redirect_uri: AUTH_POST_LOGOUT_URI,
       // iframeScriptOrigin: "http://localhost:3000",
       scope: "openid profile email online_access",
-      automaticSilentRenew: !demoMode,
+      automaticSilentRenew: true,
     };
     this.userManager = new UserManager(settings);
 
@@ -199,30 +160,12 @@ export class AuthService implements IAuthService {
     await this.login();
   }
 
-  setDemoPersona(persona: string): User {
-    safeStorageSet('localStorage', DEMO_PERSONA_STORAGE_KEY, persona);
-    const demoUser = buildLocalDemoUser(persona);
-    this._user.set(demoUser);
-    this._authenticated.set(true);
-    return demoUser;
-  }
-
-  getDemoPersona(): string {
-    return safeStorageGet('localStorage', DEMO_PERSONA_STORAGE_KEY) || 'alex';
-  }
-
   async getUser(): Promise<User | null> {
-    if (isLocalDemoMode()) {
-      return buildLocalDemoUser(this.getDemoPersona());
-    }
     const user = await this.userManager.getUser();
     return user;
   }
 
   async getAccessToken(): Promise<string | undefined> {
-    if (isLocalDemoMode()) {
-      return 'local-demo-token';
-    }
     try {
       const user = await this.getUser();
       const nowSec = Math.floor(Date.now() / 1000);
@@ -253,12 +196,6 @@ export class AuthService implements IAuthService {
   }
 
   async signinCallback(): Promise<User | undefined> {
-    if (isLocalDemoMode()) {
-      const demoUser = buildLocalDemoUser(this.getDemoPersona());
-      this._user.set(demoUser);
-      this._authenticated.set(true);
-      return demoUser;
-    }
     this.processingCallback = true;
     try {
       const user = await this.userManager.signinCallback();
@@ -300,12 +237,6 @@ export class AuthService implements IAuthService {
   }
 
   async login(): Promise<void> {
-    if (isLocalDemoMode()) {
-      const demoUser = buildLocalDemoUser(this.getDemoPersona());
-      this._user.set(demoUser);
-      this._authenticated.set(true);
-      return;
-    }
     // Token expiry, silent renew failure and page checks can all request a
     // login at once after an idle period; only start one redirect.
     if (this.loginInProgress) {
@@ -388,12 +319,6 @@ export class AuthService implements IAuthService {
   }
 
   async loginWithSeededProfile(slug: string): Promise<User> {
-    if (isLocalDemoMode()) {
-      const demoUser = this.setDemoPersona(slug);
-      await this.syncTokenToServer('local-demo-token').catch(() => false);
-      return demoUser;
-    }
-
     const resp = await fetch('/auth/seeded-login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -402,9 +327,6 @@ export class AuthService implements IAuthService {
     const data = await resp.json().catch(() => ({} as Record<string, any>));
     if (!resp.ok) {
       throw new Error(data?.message || data?.error || `Seeded profile sign-in failed (${resp.status})`);
-    }
-    if (data?.localDemo) {
-      return this.setDemoPersona(slug);
     }
     if (!data?.access_token) {
       throw new Error('Seeded profile sign-in response missing access_token');
@@ -417,12 +339,6 @@ export class AuthService implements IAuthService {
   }
 
   async isAuthenticated(): Promise<boolean | undefined> {
-    if (isLocalDemoMode()) {
-      const demoUser = buildLocalDemoUser(this.getDemoPersona());
-      this._user.set(demoUser);
-      this._authenticated.set(true);
-      return true;
-    }
     try {
       const user = await this.userManager.getUser();
       if (user) {
@@ -443,12 +359,6 @@ export class AuthService implements IAuthService {
    * there is no session or it can't be reached in time.
    */
   async restoreSession(timeoutMs: number = 4000): Promise<boolean> {
-    if (isLocalDemoMode()) {
-      const demoUser = buildLocalDemoUser(this.getDemoPersona());
-      this._user.set(demoUser);
-      this._authenticated.set(true);
-      return true;
-    }
     try {
       const stored = await this.userManager.getUser();
       if (stored && !stored.expired) {

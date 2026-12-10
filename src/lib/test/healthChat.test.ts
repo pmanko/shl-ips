@@ -62,21 +62,41 @@ function streamResponse(text: string) {
   );
 }
 
+// Stubs fetch for the chat. The component GETs the endpoint on mount to learn the configured
+// model and backends; that is answered here, and only the chat requests (POSTs) reach `respond`
+// and are recorded in the returned spy.
+function stubChatFetch(
+  respond: () => Response,
+  configOverride: Record<string, unknown> = { model: 'test-model' }
+) {
+  const posts = vi.fn((_url: string, _init?: RequestInit) => respond());
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) =>
+      init?.method === 'POST'
+        ? posts(url, init)
+        : new Response(JSON.stringify(configOverride), {
+            headers: { 'Content-Type': 'application/json' }
+          })
+    )
+  );
+  return posts;
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('HealthChat', () => {
   it('sends the question with a bearer token and the serialized record, then shows the answer', async () => {
-    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => streamResponse('You have hypertension.'));
-    vi.stubGlobal('fetch', fetch);
+    const fetch = stubChatFetch(() => streamResponse('You have **hypertension**.'));
     renderChat();
 
     const input = screen.getByLabelText('Ask about your health data');
     await fireEvent.input(input, { target: { value: 'What conditions do I have?' } });
     await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
 
-    expect(await screen.findByText('You have hypertension.')).toBeInTheDocument();
+    expect(await screen.findByText('hypertension')).toBeInTheDocument();
     expect(screen.getByText('What conditions do I have?')).toBeInTheDocument();
 
     const [url, init] = fetch.mock.calls[0];
@@ -89,8 +109,7 @@ describe('HealthChat', () => {
   });
 
   it('submits on Enter', async () => {
-    const fetch = vi.fn(async () => streamResponse('ok'));
-    vi.stubGlobal('fetch', fetch);
+    const fetch = stubChatFetch(() => streamResponse('ok'));
     renderChat();
 
     const input = screen.getByLabelText('Ask about your health data');
@@ -107,9 +126,8 @@ describe('HealthChat', () => {
   });
 
   it('shows the message from an error response', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => new Response(JSON.stringify({ message: 'Chat is not available right now' }), { status: 503 }))
+    stubChatFetch(
+      () => new Response(JSON.stringify({ message: 'Chat is not available right now' }), { status: 503 })
     );
     renderChat();
 
@@ -126,5 +144,57 @@ describe('HealthChat', () => {
 
     expect(screen.getByLabelText('Ask about your health data')).toBeDisabled();
     expect(screen.getByText(/Loading your health data/)).toBeInTheDocument();
+  });
+
+  it('toggles between WAHS Engine (with Profile and Model pickers) and direct LLM gateway', async () => {
+    const fetch = stubChatFetch(() => streamResponse('Engine answer'), {
+      model: null,
+      engineModel: 'wahs-26b',
+      engineProfile: 'core-enriched',
+      defaultBackend: 'wahs-engine',
+      availableBackends: { gateway: true, 'wahs-engine': true }
+    });
+    renderChat();
+
+    const engineSwitch = await screen.findByLabelText('Use WAHS Engine');
+    expect(engineSwitch).toBeChecked();
+    expect(screen.queryByLabelText('Enable tool calls')).not.toBeInTheDocument();
+
+    const profileSelect = screen.getByLabelText('Profile') as HTMLSelectElement;
+    const engineModelSelect = screen.getByLabelText('Model') as HTMLSelectElement;
+    expect(profileSelect.value).toBe('core-enriched');
+    expect(engineModelSelect.value).toBe('wahs-26b');
+
+    await fireEvent.change(profileSelect, { target: { value: 'baseline' } });
+    await fireEvent.change(engineModelSelect, { target: { value: 'wahs-12b' } });
+
+    const input = screen.getByLabelText('Ask about your health data');
+    await fireEvent.input(input, { target: { value: 'Engine question' } });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+
+    expect(await screen.findByText('Engine answer')).toBeInTheDocument();
+    await waitFor(() => expect(engineSwitch).not.toBeDisabled());
+    const engineBody = JSON.parse(fetch.mock.calls[0][1]?.body as string);
+    expect(engineBody.backend).toBe('wahs-engine');
+    expect(engineBody.engineModel).toBe('wahs-12b');
+    expect(engineBody.profile).toBe('baseline');
+    expect(engineBody.record).toBeUndefined();
+    expect(screen.getByText('wahs-12b (baseline)')).toBeInTheDocument();
+
+    await fireEvent.click(engineSwitch);
+    expect(engineSwitch).not.toBeChecked();
+    expect(screen.getByLabelText('Enable tool calls')).not.toBeDisabled();
+    expect(screen.queryByLabelText('Profile')).not.toBeInTheDocument();
+    const modelSelect = screen.getByLabelText('Model') as HTMLSelectElement;
+    await fireEvent.change(modelSelect, { target: { value: 'gemma4:26b' } });
+
+    await fireEvent.input(input, { target: { value: 'Direct question' } });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    const gatewayBody = JSON.parse(fetch.mock.calls[1][1]?.body as string);
+    expect(gatewayBody.backend).toBe('gateway');
+    expect(gatewayBody.model).toBe('gemma4:26b');
+    expect(gatewayBody.record).toContain('"id":"cond-1"');
   });
 });
