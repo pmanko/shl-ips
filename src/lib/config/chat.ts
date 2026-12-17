@@ -42,6 +42,24 @@ export const ENGINE_PROFILE_IDS = [
 export type EngineProfile = (typeof ENGINE_PROFILE_IDS)[number];
 
 /**
+ * Optional declarative chart scope forwarded to wahs-engine as `wahs.chart_scope` ("Model B"
+ * select/curate scope before asking questions, without minting an intermediate IPS).
+ */
+export interface WahsChartScope {
+  include_sources?: string[];
+  exclude_sources?: string[];
+  include_categories?: string[];
+  exclude_categories?: string[];
+  include_resource_types?: string[];
+  exclude_resource_types?: string[];
+  include_resource_ids?: string[];
+  exclude_resource_ids?: string[];
+  ips_bundle_id?: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+/**
  * Models users can choose from when the server has no LLM_MODEL configured. The first is the
  * default. Names are as the gateway's Ollama backend knows them; the server adds
  * SELECTABLE_MODEL_PREFIX to route them through the gateway (LiteLLM's "ollama/*" entry).

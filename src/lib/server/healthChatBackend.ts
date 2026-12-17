@@ -6,7 +6,8 @@ import {
   type EngineModel,
   type EngineProfile,
   type HealthChatBackend,
-  type SelectableModel
+  type SelectableModel,
+  type WahsChartScope
 } from '$lib/config/chat';
 import {
   LLM_API_BASE,
@@ -29,6 +30,7 @@ export interface HealthChatModelSelection {
   backend?: HealthChatBackend;
   engineModel?: EngineModel;
   profile?: EngineProfile;
+  chartScope?: WahsChartScope;
 }
 
 // Read per request rather than exported from $lib/server/config, so tests that mock that module
@@ -99,16 +101,20 @@ export function healthChatModel(
   if (!token) return undefined;
   const chosenEngineModel = selection?.engineModel ?? WAHS_DEFAULT_MODEL;
   const chosenProfile = selection?.profile ?? WAHS_DEFAULT_PROFILE;
+  const wahsOptions: Record<string, unknown> = {};
+  if (chosenProfile) wahsOptions.profile = chosenProfile;
+  if (selection?.chartScope) wahsOptions.chart_scope = selection.chartScope;
+  const hasWahsOptions = Object.keys(wahsOptions).length > 0;
   return createOpenAICompatible({
     name: 'wahs-engine',
     baseURL: engineV1Base(WAHS_ENGINE_URL),
     apiKey: token,
     fetch: (url, init) => {
       const body =
-        typeof init?.body === 'string' && chosenProfile
+        typeof init?.body === 'string' && hasWahsOptions
           ? JSON.stringify({
               ...JSON.parse(init.body),
-              wahs: { profile: chosenProfile }
+              wahs: wahsOptions
             })
           : init?.body;
       return fetch(url, { ...init, body });

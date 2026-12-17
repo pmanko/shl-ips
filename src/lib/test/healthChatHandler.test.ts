@@ -177,13 +177,21 @@ describe('health chat handler', () => {
     ]);
   });
 
-  it('rejects a model that is not in the selectable list', async () => {
+  it('rejects a model that is not in the selectable list or an invalid chartScope', async () => {
     const { model } = mockModel();
     const handler = createHealthChatHandler({ model: () => model });
 
-    const response = await handler(post({ messages: [question], record: '', model: 'gpt-4o' }));
+    const badModel = await handler(post({ messages: [question], record: '', model: 'gpt-4o' }));
+    expect(badModel.status).toBe(400);
 
-    expect(response.status).toBe(400);
+    const badScope = await handler(
+      post({
+        messages: [question],
+        backend: 'wahs-engine',
+        chartScope: { unknown_key: ['x'] }
+      })
+    );
+    expect(badScope.status).toBe(400);
   });
 
   it('responds 403 when authorize rejects', async () => {

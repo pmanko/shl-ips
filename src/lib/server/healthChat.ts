@@ -21,7 +21,8 @@ import {
   type EngineModel,
   type EngineProfile,
   type HealthChatBackend,
-  type SelectableModel
+  type SelectableModel,
+  type WahsChartScope
 } from '$lib/config/chat';
 import { RECORD_TOOL_DEFINITIONS } from '$lib/config/chatTools';
 
@@ -45,6 +46,7 @@ export interface HealthChatEngineSelection {
   backend?: HealthChatBackend;
   engineModel?: EngineModel;
   profile?: EngineProfile;
+  chartScope?: WahsChartScope;
 }
 
 export interface HealthChatHandlerOptions {
@@ -128,6 +130,24 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
   const maxMessages = options.maxMessages ?? MAX_HISTORY_MESSAGES;
   const maxRecordChars = options.maxRecordChars ?? MAX_RECORD_CHARS;
 
+  const scopeList = z.array(z.string().max(256)).max(500).optional();
+  const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional();
+  const chartScopeSchema = z
+    .object({
+      include_sources: scopeList,
+      exclude_sources: scopeList,
+      include_categories: scopeList,
+      exclude_categories: scopeList,
+      include_resource_types: scopeList,
+      exclude_resource_types: scopeList,
+      include_resource_ids: scopeList,
+      exclude_resource_ids: scopeList,
+      ips_bundle_id: z.string().max(256).optional(),
+      date_from: isoDate,
+      date_to: isoDate
+    })
+    .strict();
+
   // Unknown fields (useChat also sends id and data) are stripped by zod. toolInvocations and
   // parts carry tool calls and their results in 'tools' mode; convertToCoreMessages checks their
   // contents rather than this schema
@@ -148,6 +168,7 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     backend: z.enum(['gateway', 'wahs-engine']).optional(),
     engineModel: z.enum(ENGINE_MODELS).optional(),
     profile: z.enum(ENGINE_PROFILE_IDS).optional(),
+    chartScope: chartScopeSchema.optional(),
     // Required in 'record' mode for gateway; optional when wahs-engine reads FHIR server-side
     record: z.string().max(maxRecordChars).optional()
   });
@@ -167,7 +188,16 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     if (!parsed.success) {
       return failure(400, 'Invalid chat request');
     }
-    const { messages, mode, backend, engineModel, profile, record, model: selected } = parsed.data;
+    const {
+      messages,
+      mode,
+      backend,
+      engineModel,
+      profile,
+      chartScope,
+      record,
+      model: selected
+    } = parsed.data;
     const usingEngine = backend === 'wahs-engine';
     if (mode === 'record' && !usingEngine && record === undefined) {
       return failure(400, 'Invalid chat request');
@@ -181,9 +211,17 @@ export function createHealthChatHandler(options: HealthChatHandlerOptions): Requ
     }
 
     const hasEngineSelection =
-      backend !== undefined || engineModel !== undefined || profile !== undefined;
+      backend !== undefined ||
+      engineModel !== undefined ||
+      profile !== undefined ||
+      chartScope !== undefined;
     const model = hasEngineSelection
-      ? options.model(selected, { backend, engineModel, profile })
+      ? options.model(selected, {
+          backend,
+          engineModel,
+          profile,
+          ...(chartScope && { chartScope })
+        })
       : options.model(selected);
     if (!model) {
       console.error('health-chat: no model configured (is LLM_API_KEY or WAHS_ENGINE_URL set?)');

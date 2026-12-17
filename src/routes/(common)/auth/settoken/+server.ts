@@ -16,7 +16,10 @@ export const POST = async ({ request, cookies, url }) => {
     }
   });
 
-  if (!response.ok) throw error(401, 'Token validation failed');
+  if (!response.ok) {
+    console.log('settoken: authcheck rejected token', response.status, await response.text());
+    throw error(401, 'Token validation failed');
+  }
 
   // Token is valid — set the cookie server-side with SameSite=Lax so
   // sibling-origin navigations (e.g. OpenClinAI gate/portal redirects) retain auth in Safari.

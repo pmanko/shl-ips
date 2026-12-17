@@ -181,14 +181,24 @@ describe('/api/health-chat backend selection', () => {
     const engineRes = await ask('Bearer patient-jwt', {
       backend: 'wahs-engine',
       engineModel: 'wahs-12b',
-      profile: 'baseline'
+      profile: 'baseline',
+      chartScope: {
+        include_sources: ['UW Medicine'],
+        exclude_resource_ids: ['MedicationRequest/w-1']
+      }
     });
     await engineRes.text();
     expect(engineRes.status).toBe(200);
     expect(calls[0].url).toBe('http://engine.test:8080/v1/chat/completions');
     expect(calls[0].authorization).toBe('Bearer patient-jwt');
     expect(calls[0].body.model).toBe('wahs-12b');
-    expect(calls[0].body.wahs).toEqual({ profile: 'baseline' });
+    expect(calls[0].body.wahs).toEqual({
+      profile: 'baseline',
+      chart_scope: {
+        include_sources: ['UW Medicine'],
+        exclude_resource_ids: ['MedicationRequest/w-1']
+      }
+    });
 
     const gatewayRes = await ask('Bearer patient-jwt', {
       backend: 'gateway',
