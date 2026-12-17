@@ -6,6 +6,13 @@ export const LLM_API_BASE = process.env.LLM_API_BASE;
 // When unset, users choose a model in the chat from SELECTABLE_MODELS ($lib/config/chat)
 export const LLM_MODEL = process.env.LLM_MODEL || undefined;
 
+// Optional WAHS Engine backend for /api/health-chat
+export const WAHS_ENGINE_URL = process.env.WAHS_ENGINE_URL || undefined;
+export const WAHS_DEFAULT_MODEL =
+  (process.env.WAHS_DEFAULT_MODEL || 'wahs-26b').trim() || 'wahs-26b';
+export const WAHS_DEFAULT_PROFILE =
+  (process.env.WAHS_DEFAULT_PROFILE || 'core-enriched').trim() || 'core-enriched';
+
 export const API_BASE = process.env.VITE_API_BASE;
 
 export const REDIRECT_URI = process.env.REDIRECT_URI;

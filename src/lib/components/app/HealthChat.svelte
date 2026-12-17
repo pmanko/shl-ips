@@ -7,31 +7,69 @@
 -->
 <script lang="ts">
   import { afterUpdate, getContext, onDestroy, onMount, tick } from 'svelte';
+  import { writable, type Writable } from 'svelte/store';
   import { useChat } from '@ai-sdk/svelte';
   import type { Message } from 'ai';
   import { Alert, Button, Icon, Input, Label, Spinner } from '@sveltestrap/sveltestrap';
   import {
     DEFAULT_HEALTH_CHAT_MODE,
+    ENGINE_MODELS,
+    ENGINE_PROFILE_IDS,
+    ENGINE_PROFILES,
     HEALTH_CHAT_API,
     MAX_TOOL_STEPS,
     SELECTABLE_MODELS,
-    type SelectableModel
+    type EngineModel,
+    type EngineProfile,
+    type HealthChatBackend,
+    type SelectableModel,
+    type WahsChartScope
   } from '$lib/config/chat';
+  import { INSTANCE_CONFIG } from '$lib/config/instance_config';
   import type FHIRDataService from '$lib/utils/FHIRDataService';
   import type { IAuthService } from '$lib/utils/types';
   import { buildRecordContext, type RecordContext } from '$lib/utils/recordContext';
   import { isRecordToolName, parseRecordToolArgs } from '$lib/config/chatTools';
   import { listRecordTypes, searchRecords } from '$lib/utils/recordTools';
+  import ChatMarkdown from '$lib/components/app/ChatMarkdown.svelte';
+
+  /** Optional declarative scope ("Model B" source/resource/IPS filter) forwarded to wahs-engine */
+  export let chartScope: WahsChartScope | undefined = undefined;
 
   const authService: IAuthService = getContext('authService');
   const fhirDataService: FHIRDataService = getContext('fhirDataService');
+  const appMode: Writable<string> = getContext('mode') ?? writable('normal');
   const syncing = fhirDataService.syncing;
-  // Toggled by the switch above the conversation; applies from the next question on
+  $: showAdvancedControls = Boolean(INSTANCE_CONFIG.advanced) && $appMode === 'advanced';
+
+  // Toggled by the switch above the conversation in Advanced Mode; applies from the next question on
   let useTools = DEFAULT_HEALTH_CHAT_MODE === 'tools';
   // The server's configured model: a name, null when none is configured (the user chooses
   // from SELECTABLE_MODELS instead), or undefined until the server has answered
   let configuredModel: string | null | undefined;
   let selectedModel: SelectableModel = SELECTABLE_MODELS[0];
+  let serverDefaultEngineModel: EngineModel = ENGINE_MODELS[0];
+  let serverDefaultEngineProfile: EngineProfile = ENGINE_PROFILE_IDS[0];
+  let serverDefaultBackend: HealthChatBackend = 'gateway';
+  let selectedEngineModel: EngineModel = serverDefaultEngineModel;
+  let selectedEngineProfile: EngineProfile = serverDefaultEngineProfile;
+  let availableBackends: Record<HealthChatBackend, boolean> = {
+    gateway: true,
+    'wahs-engine': false
+  };
+  let useEngine = false;
+  let wasAdvanced = false;
+  $: {
+    if (wasAdvanced && !showAdvancedControls) {
+      useEngine = serverDefaultBackend === 'wahs-engine';
+      selectedEngineModel = serverDefaultEngineModel;
+      selectedEngineProfile = serverDefaultEngineProfile;
+      useTools = DEFAULT_HEALTH_CHAT_MODE === 'tools';
+    }
+    wasAdvanced = showAdvancedControls;
+  }
+  $: canToggleBackend = Boolean(availableBackends.gateway && availableBackends['wahs-engine']);
+  $: activeBackend = (useEngine ? 'wahs-engine' : 'gateway') as HealthChatBackend;
 
   // The token is fetched per request so silent renewals are picked up
   async function authorizedFetch(url: RequestInfo | URL, init?: RequestInit) {
@@ -44,7 +82,23 @@
   onMount(async () => {
     try {
       const response = await authorizedFetch(HEALTH_CHAT_API);
-      if (response.ok) configuredModel = (await response.json()).model ?? null;
+      if (response.ok) {
+        const info = await response.json();
+        configuredModel = info.model ?? null;
+        if ((ENGINE_MODELS as readonly string[]).includes(info.engineModel)) {
+          serverDefaultEngineModel = info.engineModel;
+          selectedEngineModel = info.engineModel;
+        }
+        if ((ENGINE_PROFILE_IDS as readonly string[]).includes(info.engineProfile)) {
+          serverDefaultEngineProfile = info.engineProfile;
+          selectedEngineProfile = info.engineProfile;
+        }
+        if (info.availableBackends) availableBackends = info.availableBackends;
+        if (info.defaultBackend === 'wahs-engine' || info.defaultBackend === 'gateway') {
+          serverDefaultBackend = info.defaultBackend;
+          useEngine = info.defaultBackend === 'wahs-engine';
+        }
+      }
     } catch {
       // Leave it unknown: no model picker, and the server falls back to its default
     }
@@ -71,16 +125,22 @@
         }
       }
     },
-    // The mode and model are added here rather than through useChat's body option, which is
-    // fixed when the hook is created, so every request (including the automatic follow-ups
-    // carrying tool results) gets the controls' current values
+    // The mode, model, and backend are added here rather than through useChat's body option,
+    // which is fixed when the hook is created, so every request (including the automatic
+    // follow-ups carrying tool results) gets the controls' current values
     fetch: (url, init) => {
       const body =
         typeof init?.body === 'string'
           ? JSON.stringify({
               ...JSON.parse(init.body),
-              mode: useTools ? 'tools' : 'record',
-              ...(configuredModel === null && { model: selectedModel })
+              mode: useEngine ? 'record' : useTools ? 'tools' : 'record',
+              ...(!useEngine && configuredModel === null && { model: selectedModel }),
+              ...((canToggleBackend || useEngine) && { backend: activeBackend }),
+              ...(useEngine && {
+                engineModel: selectedEngineModel,
+                profile: selectedEngineProfile,
+                ...(chartScope && { chartScope })
+              })
             })
           : init?.body;
       return authorizedFetch(url, { ...init, body });
@@ -88,6 +148,7 @@
   });
 
   let lastContext: RecordContext | undefined;
+  $: if (useEngine) lastContext = undefined;
   let conversation: HTMLElement;
   let inputElement: HTMLTextAreaElement;
 
@@ -198,7 +259,11 @@
   // was sent; an answer's is when its text starts arriving (after any tool steps), or when the
   // request ends if no text came. elapsed is the time from the question to that moment.
   let authors: Record<string, { name: string; time?: Date; elapsed?: number }> = {};
-  $: answeringModel = configuredModel ?? (configuredModel === null ? selectedModel : 'Assistant');
+  $: answeringModel = showAdvancedControls
+    ? useEngine
+      ? `${selectedEngineModel} (${selectedEngineProfile})`
+      : (configuredModel ?? (configuredModel === null ? selectedModel : 'Assistant'))
+    : 'Assistant';
   $: authors = stampAnswers($messages, recordAuthors($messages, authors), !busy);
 
   function recordAuthors(list: Message[], known: typeof authors) {
@@ -286,7 +351,7 @@
   function submit(event?: Event) {
     event?.preventDefault();
     if (!canSubmit) return;
-    if (useTools) {
+    if (useEngine || useTools) {
       lastContext = undefined;
       handleSubmit();
     } else {
@@ -314,46 +379,101 @@
     team about health decisions.
   </p>
 
-  <!-- Chat controls, locked while answering so a question and its tool follow-ups share one
-       mode and one model -->
-  <div class="d-flex flex-wrap justify-content-end align-items-start column-gap-4 row-gap-2">
-    <div class="d-flex flex-column align-items-end">
-      <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
-      <Input
-        type="switch"
-        id="health-chat-mode"
-        reverse
-        bind:checked={useTools}
-        disabled={busy}
-        label="Enable tool calls"
-        aria-describedby="health-chat-mode-help"
-      />
-      <span id="health-chat-mode-help" class="text-muted small">
-        {useTools
-          ? 'Enabled: The model will search your record as needed'
-          : 'Disabled: Your record will be sent with each question'}
-      </span>
-    </div>
+  <!-- Testing and backend controls are gated on WAHS Advanced Mode ($mode === 'advanced') so
+       standard patient views stay uncluttered while evaluators can switch backends and profiles -->
+  {#if showAdvancedControls}
+    <div class="d-flex flex-wrap justify-content-end align-items-start column-gap-4 row-gap-2">
+      {#if canToggleBackend}
+        <div class="d-flex flex-column align-items-end">
+          <Input
+            type="switch"
+            id="health-chat-backend"
+            reverse
+            bind:checked={useEngine}
+            disabled={busy}
+            label="Use WAHS Engine"
+            aria-describedby="health-chat-backend-help"
+          />
+          <span id="health-chat-backend-help" class="text-muted small">
+            {useEngine
+              ? 'On: Server-side FHIR assembly & condensation'
+              : 'Off: Direct to LLM gateway'}
+          </span>
+        </div>
+      {/if}
 
-    <!-- Model picker, only when the server has no model configured -->
-    {#if configuredModel === null}
-      <div class="d-flex align-items-center gap-2">
-        <Label for="health-chat-model" class="mb-0">Model</Label>
-        <Input
-          type="select"
-          id="health-chat-model"
-          bsSize="sm"
-          class="w-auto"
-          bind:value={selectedModel}
-          disabled={busy}
-        >
-          {#each SELECTABLE_MODELS as model}
-            <option value={model}>{model}</option>
-          {/each}
-        </Input>
-      </div>
-    {/if}
-  </div>
+      {#if useEngine}
+        <div class="d-flex align-items-center gap-2">
+          <Label for="health-chat-profile" class="mb-0">Profile</Label>
+          <Input
+            type="select"
+            id="health-chat-profile"
+            bsSize="sm"
+            class="w-auto"
+            bind:value={selectedEngineProfile}
+            disabled={busy}
+          >
+            {#each ENGINE_PROFILES as prof}
+              <option value={prof.id}>{prof.label}</option>
+            {/each}
+          </Input>
+        </div>
+
+        <div class="d-flex align-items-center gap-2">
+          <Label for="health-chat-engine-model" class="mb-0">Model</Label>
+          <Input
+            type="select"
+            id="health-chat-engine-model"
+            bsSize="sm"
+            class="w-auto"
+            bind:value={selectedEngineModel}
+            disabled={busy}
+          >
+            {#each ENGINE_MODELS as m}
+              <option value={m}>{m}</option>
+            {/each}
+          </Input>
+        </div>
+      {:else}
+        <div class="d-flex flex-column align-items-end">
+          <!-- reverse puts the label to the left of the switch; the label inherits the muted text -->
+          <Input
+            type="switch"
+            id="health-chat-mode"
+            reverse
+            bind:checked={useTools}
+            disabled={busy}
+            label="Enable tool calls"
+            aria-describedby="health-chat-mode-help"
+          />
+          <span id="health-chat-mode-help" class="text-muted small">
+            {useTools
+              ? 'Enabled: The model will search your record as needed'
+              : 'Disabled: Your record will be sent with each question'}
+          </span>
+        </div>
+
+        <!-- Model picker, only when using the gateway with no fixed model configured -->
+        {#if configuredModel === null}
+          <div class="d-flex align-items-center gap-2">
+            <Label for="health-chat-model" class="mb-0">Model</Label>
+            <Input
+              type="select"
+              id="health-chat-model"
+              bsSize="sm"
+              class="w-auto"
+              bind:value={selectedModel}
+              disabled={busy}
+            >
+              {#each SELECTABLE_MODELS as model}
+                <option value={model}>{model}</option>
+              {/each}
+            </Input>
+          </div>
+        {/if}
+      {/if}
+    </div>
+  {/if}
 
   <!-- Conversation. The wrapper anchors the Clear chat button to the box's bottom right corner,
        outside the scrolling area so it stays put; the extra bottom padding lets the last
@@ -436,11 +556,17 @@
       <div class="message d-flex mb-2" class:justify-content-end={message.role === 'user'}>
         <div
           class="message-content rounded px-3 py-2"
+          class:plain-text={message.role === 'user'}
           class:bg-primary={message.role === 'user'}
           class:text-white={message.role === 'user'}
           class:bg-light={message.role !== 'user'}
         >
-          {message.content}
+          {#if message.role === 'user'}
+            {message.content}
+          {:else}
+            <!-- Models answer in markdown; drawn as elements, never as raw HTML -->
+            <ChatMarkdown text={message.content} />
+          {/if}
         </div>
       </div>
       {/if}
@@ -522,8 +648,10 @@
   }
   .message-content {
     max-width: 85%;
-    /* Plain text only for now: no markdown rendering, so no HTML injection surface */
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  /* The user's own words are shown exactly as typed */
+  .plain-text {
+    white-space: pre-wrap;
   }
 </style>
