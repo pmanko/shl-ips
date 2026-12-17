@@ -177,7 +177,8 @@ describe('HealthChat', () => {
     });
 
     const input = screen.getByLabelText('Ask about your health data');
-    await waitFor(() => expect(input).not.toBeDisabled());
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledOnce());
+    await new Promise((resolve) => setTimeout(resolve, 25));
     expect(screen.queryByLabelText('Use WAHS Engine')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Profile')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Enable tool calls')).not.toBeInTheDocument();
@@ -186,11 +187,13 @@ describe('HealthChat', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
 
     expect(await screen.findByText('Scoped answer')).toBeInTheDocument();
+    await screen.findByRole('button', { name: /Send/ });
     expect(screen.getByText('Assistant')).toBeInTheDocument();
     const sent = JSON.parse(fetch.mock.calls[0][1]?.body as string);
     expect(sent.backend).toBe('wahs-engine');
     expect(sent.engineModel).toBe('wahs-26b');
     expect(sent.profile).toBe('core-enriched');
+    expect(sent.record).toBeUndefined();
     expect(sent.chartScope).toEqual({
       include_sources: ['UW Medicine'],
       exclude_resource_ids: ['MedicationRequest/censored-1']
@@ -198,7 +201,9 @@ describe('HealthChat', () => {
   });
 
   it('reveals WAHS Engine, Profile, and Model controls in Advanced Mode and restores defaults on exit', async () => {
-    const fetch = stubChatFetch(() => streamResponse('Engine answer'), {
+    const answers = ['Engine answer', 'Gateway answer', 'Default answer'];
+    let turn = 0;
+    const fetch = stubChatFetch(() => streamResponse(answers[turn++] ?? 'ok'), {
       model: null,
       engineModel: 'wahs-26b',
       engineProfile: 'core-enriched',
@@ -243,7 +248,9 @@ describe('HealthChat', () => {
     await fireEvent.input(input, { target: { value: 'Direct question' } });
     await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
 
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText('Gateway answer')).toBeInTheDocument();
+    await screen.findByRole('button', { name: /Send/ });
+    expect(fetch).toHaveBeenCalledTimes(2);
     const gatewayBody = JSON.parse(fetch.mock.calls[1][1]?.body as string);
     expect(gatewayBody.backend).toBe('gateway');
     expect(gatewayBody.model).toBe('gemma4:26b');
@@ -254,10 +261,13 @@ describe('HealthChat', () => {
     await waitFor(() => expect(screen.queryByLabelText('Use WAHS Engine')).not.toBeInTheDocument());
     await fireEvent.input(input, { target: { value: 'Back to default' } });
     await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    expect(await screen.findByText('Default answer')).toBeInTheDocument();
+    await screen.findByRole('button', { name: /Send/ });
+    expect(fetch).toHaveBeenCalledTimes(3);
     const resetBody = JSON.parse(fetch.mock.calls[2][1]?.body as string);
     expect(resetBody.backend).toBe('wahs-engine');
     expect(resetBody.engineModel).toBe('wahs-26b');
     expect(resetBody.profile).toBe('core-enriched');
+    expect(resetBody.record).toBeUndefined();
   });
 });
