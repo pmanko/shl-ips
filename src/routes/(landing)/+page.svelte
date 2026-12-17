@@ -21,12 +21,15 @@
   import SeededProfilePicker from '$lib/components/auth/SeededProfilePicker.svelte';
   import { findSeededProfile } from '$lib/utils/seededProfiles';
   import type { FHIRDataService } from '$lib/utils/FHIRDataService';
+  import { getFirstName } from '$lib/utils/util';
 
   let authService: IAuthService = getContext('authService');
   let authenticated = authService.authenticated;
   let user = authService.user;
   
   let fhirDataService: FHIRDataService = getContext('fhirDataService');
+  let demographics = fhirDataService.demographics;
+  $: firstName = getFirstName($demographics, $user?.profile);
   let autoProfileStarted = false;
 
   onMount(async () => {
@@ -36,7 +39,7 @@
     if (!requested) return;
     autoProfileStarted = true;
     const rawNext = (qs.get('next') || '').trim();
-    const fallback = INSTANCE_CONFIG.defaultRedirectURI ?? '/data';
+    const fallback = INSTANCE_CONFIG.defaultRedirectURI ?? '/dashboard';
     const target = rawNext.startsWith('/') && !rawNext.startsWith('//') ? rawNext : fallback;
 
     const currentEmail = String(get(user)?.profile?.email || '').trim().toLowerCase();
@@ -61,9 +64,9 @@
     }
   }
 
-  function myData() {
+  function getStarted() {
     checkAuth();
-    goto('/data');
+    goto('/dashboard');
   }
 
   function mySummaries() {
@@ -137,7 +140,7 @@
 
 {#if $authenticated}
 <Row class="d-flex justify-content-center m-3 mt-5 ">
-  <h2 class="text-primary">Welcome, {get(fhirDataService.demographics)?.firstName ?? $user.profile.given_name ?? $user.profile.preferred_username}.</h2>
+  <h2 class="text-primary">Welcome{firstName ? `, ${firstName}` : ''}.</h2>
   <p class="text-primary">You're ready to securely gather, organize, and share your health information. Click below to start building your Health Summary.</p>
 </Row>
 <Row class="d-flex justify-content-center m-3">
@@ -145,7 +148,7 @@
     <Button
       size="lg" 
       class="bg-white border-0 text-primary w-100 text-nowrap justify-content-center"
-      on:click={() => myData()}
+      on:click={() => getStarted()}
       >Get started</Button
     >
   </Col>

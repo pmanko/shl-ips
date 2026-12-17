@@ -20,7 +20,7 @@
   import { fly } from 'svelte/transition';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { get, type Writable } from 'svelte/store';
+  import { type Writable } from 'svelte/store';
   import TabNav from '$lib/components/layout/TabNav.svelte';
   import LanguageMenu from '$lib/components/layout/LanguageMenu.svelte';
   import { INSTANCE_CONFIG } from '$lib/config/instance_config';
@@ -28,6 +28,7 @@
   import type { IAuthService } from '$lib/utils/types';
   import FHIRDataService from '$lib/utils/FHIRDataService';
   import { imagePreload } from '$lib/utils/preloadImages';
+  import { getFirstName } from '$lib/utils/util';
   import { SEEDED_DEMO_ACCOUNTS } from '$lib/utils/seededProfiles';
 
   let switchingProfile = false;
@@ -37,9 +38,10 @@
     try {
       await authService.loginWithSeededProfile(slug);
       if (typeof window !== 'undefined') {
-        const currentPath = $page.url.pathname || '/data';
+        const defaultDest = INSTANCE_CONFIG.defaultRedirectURI ?? '/dashboard';
+        const currentPath = $page.url.pathname || defaultDest;
         const dest =
-          currentPath.startsWith('/auth') || currentPath === '/' ? '/data' : currentPath;
+          currentPath.startsWith('/auth') || currentPath === '/' ? defaultDest : currentPath;
         window.location.assign(dest);
       }
     } catch (err) {
@@ -53,7 +55,9 @@
   let user = authService.user;
 
   let fhirDataService: FHIRDataService = getContext('fhirDataService');
-  
+  let demographics = fhirDataService.demographics;
+  $: firstName = getFirstName($demographics, $user?.profile);
+
   let isOpen: Writable<boolean> = getContext('isOpen');
 
   let mode: Writable<string> = getContext('mode');
@@ -67,6 +71,10 @@
       } else if ($page.url.pathname == "/") {
         activeItem = "home";
       }
+    }
+    // The dashboard is the signed-in home page, which the house tab links to
+    if ($page.url.pathname.startsWith("/dashboard")) {
+      activeItem = "home";
     }
   }
 
@@ -234,7 +242,7 @@
             </DropdownToggle>
             <DropdownMenu end style="max-height: 440px; overflow:auto">
               <DropdownItem header>
-                Welcome, {get(fhirDataService.demographics)?.firstName ?? $user.profile.given_name ?? $user.profile.preferred_username} ({$user.profile.email})
+                Welcome{firstName ? `, ${firstName}` : ''} ({$user.profile.email})
                 {#if $user.profile.idp === 'google'}
                   <br><Icon name="google" alt="Google logo" aria-label="Signed in using Google"/> Signed in using Google
                 {/if}
