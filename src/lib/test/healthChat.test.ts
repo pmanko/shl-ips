@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { writable, type Writable } from 'svelte/store';
 import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { fakeAuth } from '$lib/test/mocks';
 import FHIRDataService from '$lib/utils/FHIRDataService';
 import { ResourceCollection } from '$lib/utils/ResourceCollection';
+import type { WahsChartScope } from '$lib/config/chat';
 
 const { CATEGORY_SYSTEM, METHOD_SYSTEM, SOURCE_NAME_SYSTEM, PLACEHOLDER_SYSTEM } = vi.hoisted(() => ({
   CATEGORY_SYSTEM: 'http://test.example.com/category',
@@ -18,6 +20,10 @@ vi.mock('$lib/config/config', () => ({
   PLACEHOLDER_SYSTEM,
   IDENTIFIER_SYSTEM: 'http://keycloak.example.com',
   INTERMEDIATE_FHIR_SERVER_BASE: 'https://fhir.example.com'
+}));
+
+vi.mock('$lib/config/instance_config', () => ({
+  INSTANCE_CONFIG: { advanced: true }
 }));
 
 import HealthChat from '$lib/components/app/HealthChat.svelte';
@@ -45,13 +51,22 @@ function buildService() {
   return fhirDataService;
 }
 
-function renderChat(fhirDataService = buildService()) {
-  return render(HealthChat, {
-    context: new Map<string, unknown>([
-      ['authService', fakeAuth()],
-      ['fhirDataService', fhirDataService]
-    ])
-  });
+function renderChat(
+  fhirDataService = buildService(),
+  options: { modeStore?: Writable<string>; chartScope?: WahsChartScope } = {}
+) {
+  const modeStore = options.modeStore ?? writable('normal');
+  return {
+    modeStore,
+    ...render(HealthChat, {
+      props: options.chartScope ? { chartScope: options.chartScope } : {},
+      context: new Map<string, unknown>([
+        ['authService', fakeAuth()],
+        ['fhirDataService', fhirDataService],
+        ['mode', modeStore]
+      ])
+    })
+  };
 }
 
 // A minimal AI SDK data stream: one text part, then a finish part
@@ -146,7 +161,43 @@ describe('HealthChat', () => {
     expect(screen.getByText(/Loading your health data/)).toBeInTheDocument();
   });
 
-  it('toggles between WAHS Engine (with Profile and Model pickers) and direct LLM gateway', async () => {
+  it('hides testing controls in normal mode while routing through the default backend and chartScope', async () => {
+    const fetch = stubChatFetch(() => streamResponse('Scoped answer'), {
+      model: null,
+      engineModel: 'wahs-26b',
+      engineProfile: 'core-enriched',
+      defaultBackend: 'wahs-engine',
+      availableBackends: { gateway: true, 'wahs-engine': true }
+    });
+    renderChat(buildService(), {
+      chartScope: {
+        include_sources: ['UW Medicine'],
+        exclude_resource_ids: ['MedicationRequest/censored-1']
+      }
+    });
+
+    const input = screen.getByLabelText('Ask about your health data');
+    await waitFor(() => expect(input).not.toBeDisabled());
+    expect(screen.queryByLabelText('Use WAHS Engine')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Profile')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Enable tool calls')).not.toBeInTheDocument();
+
+    await fireEvent.input(input, { target: { value: 'Scoped question' } });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+
+    expect(await screen.findByText('Scoped answer')).toBeInTheDocument();
+    expect(screen.getByText('Assistant')).toBeInTheDocument();
+    const sent = JSON.parse(fetch.mock.calls[0][1]?.body as string);
+    expect(sent.backend).toBe('wahs-engine');
+    expect(sent.engineModel).toBe('wahs-26b');
+    expect(sent.profile).toBe('core-enriched');
+    expect(sent.chartScope).toEqual({
+      include_sources: ['UW Medicine'],
+      exclude_resource_ids: ['MedicationRequest/censored-1']
+    });
+  });
+
+  it('reveals WAHS Engine, Profile, and Model controls in Advanced Mode and restores defaults on exit', async () => {
     const fetch = stubChatFetch(() => streamResponse('Engine answer'), {
       model: null,
       engineModel: 'wahs-26b',
@@ -154,7 +205,8 @@ describe('HealthChat', () => {
       defaultBackend: 'wahs-engine',
       availableBackends: { gateway: true, 'wahs-engine': true }
     });
-    renderChat();
+    const modeStore = writable('advanced');
+    renderChat(buildService(), { modeStore });
 
     const engineSwitch = await screen.findByLabelText('Use WAHS Engine');
     expect(engineSwitch).toBeChecked();
@@ -196,5 +248,16 @@ describe('HealthChat', () => {
     expect(gatewayBody.backend).toBe('gateway');
     expect(gatewayBody.model).toBe('gemma4:26b');
     expect(gatewayBody.record).toContain('"id":"cond-1"');
+
+    // Leaving Advanced Mode hides controls and restores server defaults
+    modeStore.set('normal');
+    await waitFor(() => expect(screen.queryByLabelText('Use WAHS Engine')).not.toBeInTheDocument());
+    await fireEvent.input(input, { target: { value: 'Back to default' } });
+    await fireEvent.click(screen.getByRole('button', { name: /Send/ }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(3));
+    const resetBody = JSON.parse(fetch.mock.calls[2][1]?.body as string);
+    expect(resetBody.backend).toBe('wahs-engine');
+    expect(resetBody.engineModel).toBe('wahs-26b');
+    expect(resetBody.profile).toBe('core-enriched');
   });
 });
