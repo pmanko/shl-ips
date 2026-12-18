@@ -22,7 +22,9 @@ export type EngineModel = (typeof ENGINE_MODELS)[number];
 
 /** Condensation and enrichment profiles exposed by wahs-engine */
 export const ENGINE_PROFILES = [
-  { id: 'core-enriched', label: 'core-enriched (Default)' },
+  { id: 'core-enriched', label: 'core-enriched (Thorough 16k, Default)' },
+  { id: 'fast-enriched', label: 'fast-enriched (Fast 4k + Enrichers)' },
+  { id: 'balanced-enriched', label: 'balanced-enriched (Balanced 8k + Enrichers)' },
   { id: 'baseline', label: 'baseline (Verbatim only)' },
   { id: 'full-enriched', label: 'full-enriched (+Guidelines)' },
   { id: 'temporal', label: 'temporal' },
@@ -32,6 +34,8 @@ export const ENGINE_PROFILES = [
 ] as const;
 export const ENGINE_PROFILE_IDS = [
   'core-enriched',
+  'fast-enriched',
+  'balanced-enriched',
   'baseline',
   'full-enriched',
   'temporal',
